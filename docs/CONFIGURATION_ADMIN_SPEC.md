@@ -315,12 +315,12 @@ Warnings may be allowed for optional art/text fields, but missing gameplay-criti
 
 ## 12. Open investigations before implementation
 
-1. Upload and inspect consumers for `func`, `store`, and `task` to resolve enum meanings and runtime behavior.
-2. Trace `FunctionNewMgr.lua`, `UnLockMgr.lua`, and `UIPowerAccess.lua` for feature display/unlock semantics.
-3. Locate store purchase request handlers and server response fields; determine the actual meaning of `times`, each `type`, and each limit descriptor.
-4. Trace task manager/server protocol for task type/subtype meanings, completion conditions, rewards, and chain branching.
-5. Inspect localization dictionaries for `fromserver_hero_*`, `fromserver_func_*`, and `fromserver_task_*`.
-6. Trace item/currency definitions to validate store references.
+1. Upload `StoreData.lua` and `StoreConstant.lua`, then inspect their parsers, store type routing, response contracts, and refresh/reset behavior.
+2. Trace server-side handlers for feature unlock grants, store listing/purchase, ordinary task progress/reward claims, and nation/cross-server task endpoints.
+3. Inspect localization dictionaries for `fromserver_hero_*`, `fromserver_func_*`, and `fromserver_task_*` to distinguish display keys from rule identifiers.
+4. Trace item and currency definitions to validate every store reward/cost reference.
+5. Inspect all four config task rows with `type == "14"` and their consumers to establish the complete guided-task lifecycle.
+6. Determine whether `next_task_id` is a strict linear edge or supports server-selected branching; validate all task graph references.
 7. Confirm whether CN and other regional tables share schemas and whether data IDs remain stable across regions.
 
 ## 13. Current implementation decision
