@@ -703,3 +703,66 @@ Implement a typed configuration registry with:
 - separation between client presentation data and server-authoritative gameplay parameters.
 
 Do not reproduce CTXD's silent overwrite behavior for duplicate IDs. Treat duplicate primary keys as a publish-blocking validation error.
+
+
+## 22. Configuration domains and regional selection (CONFIRMED)
+
+Sources: `config/source/data/CN/ConfigData.lua`, `config/source/ConfigData.lua`, `config/source/ProductLine.lua`, `config/source/GameConfig.lua`, and `config/source/StaticData.lua`.
+
+### 22.1 CN configuration module inventory
+
+The CN loader requires 36 data modules (excluding the loader itself):
+
+- Core/general: `c`, `func`, `tips`, `version`, `random_name`, `push_message`.
+- Heroes and combat: `hero`, `hero_evolution`, `skill_evolution`, `soldier`, `troop_buff`.
+- Progression/equipment: `experience`, `jl_exp`, `treasure_lvlup`, `decoration_up_lv`, `gem_stone_lv_exp_and_activate`.
+- Items/economy: `item_access_info`, `item_transfer`, `store`, `token`.
+- Tasks/content: `task`, `guide_task`, `wanted_task_group`, `campaign`.
+- World/map: `world_city`, `world_city_road`, `fog`, `kindom`, `official`, `kfkingdom_division`, `nation_buff_domain`.
+- Camp/PVE map: `camp_city`, `camp_city_road`, `camp_fog`.
+- Presentation resources: `resources_pic`.
+
+The repository directory listing contains the loader and all 36 required CN module files. This confirms the CN loader's declared dependency set is present in the uploaded tree.
+
+### 22.2 Regional data selection
+
+The top-level `ConfigData.lua` selects a regional loader using `ProductLine.UseNation`:
+- Taiwan -> HK
+- Korea -> KOR
+- Vietnam -> VN
+- Indonesia -> IDN
+- Singapore -> XM
+- Japan -> JP
+- America -> EN
+- Otherwise -> CN
+
+In `ProductLine.lua`, build channels 411/412 set `UseNation = "Vietnam"`; build channel 701 follows the default branch and does not assign a regional nation. Therefore the known localized package channel 701 resolves to the CN loader, consistent with the selected CN analysis baseline.
+
+### 22.3 Runtime product/server routing
+
+`GameConfig.lua` maps build-channel groups to product IDs and configures the file-server host. For example, channel 701/702 maps to product_id 70; the Vietnam 411/412 group maps to product_id 41. This is a separate concern from the regional Lua data loader: channel-to-product routing and nation-specific config selection are related through build-channel values but are not the same mechanism.
+
+Operational caution: endpoint values in the reverse-engineered client are historical client configuration and must not be reused as Hoa Linh production infrastructure.
+
+### 22.4 Separate XML static-data loader
+
+`StaticData.lua` is a distinct data path:
+- XML files are loaded from `Data/Game/Config/`.
+- `GetStaticData(file)` lazily loads each XML file on first access.
+- Parsed rows are cached in `StaticData.xml[file]`.
+- XML attributes are copied into row tables as string properties.
+
+This means CTXD has at least two configuration domains to inventory independently:
+1. Lua table modules loaded through `ConfigData` / `Config`.
+2. XML static tables loaded lazily through `StaticData`.
+
+### 22.5 Hoa Linh architecture implications (proposal)
+
+Admin configuration should distinguish:
+- deployment/server routing (environment, region, server group);
+- regional content packs and locale;
+- gameplay balance tables;
+- static content and presentation metadata;
+- client-only resources versus server-authoritative rules.
+
+Use explicit environment and region records rather than implicit build-channel conditionals. Keep endpoints and credentials in deployment secrets/configuration, never in game balance tables. Each published config pack should declare schema version, region, compatible game build, content checksum, and activation status.
