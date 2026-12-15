@@ -657,3 +657,49 @@ The following is a proposed reimplementation domain map derived from the confirm
 2. Inspect the complete consumer functions in the nine files listed above, including adjacent helper methods and server request calls.
 3. Trace `troop_buff` consumers by searching for buff IDs, icon/name keys, and the table's configuration registration mechanism; absence of a direct `GetData("troop_buff")` match does not prove the table is unused.
 4. Keep UI behavior, client-side presentation, and authoritative server rules as separate evidence categories.
+
+
+## 21. Config access layer (CONFIRMED)
+
+Source: `config/common/Config.lua` (uploaded from localized client source).
+
+### 21.1 Initialization and data registry
+
+- `require "src.app.common.config.ConfigData"` loads the aggregate config-data module.
+- `Config.xml = ConfigData or {}` assigns the aggregate registry to the Config access layer.
+- `Config.Init()` builds two hero lookup tables:
+  - `Config.tHERO_ID = Config.GetDataWithId("hero", "id")`
+  - `Config.tCHAMP_ID = Config.GetDataWithId("hero", "champ_id")`
+
+### 21.2 Access methods
+
+- `Config.GetData(key)` returns `Config.xml[key]` directly. It does not clone, validate, or guard against a missing key.
+- `Config.GetDataWithId(key, id)`:
+  1. Reads the source table through `GetData`.
+  2. Checks whether the first row contains the requested field, using `tostring(id)`.
+  3. Iterates with `ipairs`.
+  4. Builds a new lookup table keyed by `v[tostring(id)]`, with each value pointing to the original row.
+- Duplicate keys overwrite earlier rows because assignment is performed in iteration order.
+- The lookup table itself is rebuilt on every call; this implementation contains no general-purpose index cache.
+- The implementation assumes a non-empty array-like table. Missing data or an empty table can fail before a controlled error is returned.
+
+### 21.3 Evidence-based limitations
+
+- CONFIRMED: only hero ID and champ_id indexes are explicitly retained by `Config.Init()`.
+- CONFIRMED: other callers of `GetDataWithId` receive newly constructed lookup tables unless the caller stores them.
+- OPEN: exact startup ordering and the call site for `Config.Init()`.
+- OPEN: whether any upstream loader normalizes row keys, validates duplicate IDs, or guarantees non-empty arrays.
+- OPEN: whether server-side authoritative configuration uses the same schema or different data sources.
+
+### 21.4 Hoa Linh design implications (proposal, not CTXD behavior)
+
+Implement a typed configuration registry with:
+- schema validation before activation;
+- explicit primary and alternate indexes;
+- duplicate-key and missing-key diagnostics;
+- immutable, versioned config snapshots;
+- cached indexes built once per config version;
+- atomic publish/rollback and audit history in Admin;
+- separation between client presentation data and server-authoritative gameplay parameters.
+
+Do not reproduce CTXD's silent overwrite behavior for duplicate IDs. Treat duplicate primary keys as a publish-blocking validation error.
