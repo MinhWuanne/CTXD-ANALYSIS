@@ -560,3 +560,49 @@ Nên tách cấu hình theo các khái niệm độc lập: môi trường tri�
 Endpoint và thông tin xác thực phải thuộc cấu hình triển khai bảo mật, không phải bảng cân bằng game. Mỗi gói cấu hình được phát hành nên có version, khu vực, phiên bản game tương thích, checksum và trạng thái kích hoạt.
 
 Các đề xuất này là hướng thiết kế cho Hoa Linh, không phải khẳng định kiến trúc nội bộ server CTXD được triển khai như vậy.
+
+
+## 23. Mở khóa, cửa hàng và nhiệm vụ: phần nào do server quyết định?
+
+Các consumer mới cho thấy ba nhóm chức năng này có điểm chung: client hiển thị và đồng bộ trạng thái, nhưng không nên được xem là nơi có quyền quyết định cuối cùng.
+
+### Mở khóa tính năng
+
+Client tải danh mục chức năng tĩnh từ bảng `func`, nhưng danh sách chức năng người chơi đã mở khóa được nhận riêng từ server. Khi có push mở khóa, client thêm ID vào danh sách cục bộ và cập nhật giao diện.
+
+Trường `conditions` chỉ được dùng làm nội dung giải thích khi tính năng bị khóa; không thấy client phân tích nó thành công thức mở khóa. Vì thế, Hoa Linh cần lưu định nghĩa chức năng, quy tắc mở khóa và quyền mở khóa của người chơi thành các phần riêng.
+
+### Cửa hàng
+
+Client chọn danh mục, tải danh sách, kiểm tra sơ bộ số dư/lượt mua, gửi request mua với `storeId` và `num`, rồi cập nhật giao diện sau khi nhận trạng thái thành công.
+
+Bảng cửa hàng tĩnh có 272 hàng. Descriptor phần thưởng, chi phí và giới hạn được mã hóa trong chuỗi. Cần phân biệt bảng offer tĩnh với dữ liệu mua hàng và số dư thực tế của người chơi.
+
+Các kiểm tra phía client chỉ giúp trải nghiệm mượt hơn. Server vẫn phải kiểm tra lại giá, điều kiện, giới hạn, số lượng, tiền tệ và phần thưởng trong giao dịch nguyên tử.
+
+### Nhiệm vụ
+
+Có hai enum khác nhau:
+
+- Loại danh sách nhiệm vụ của người chơi: 3 (chính), 4 (thành tựu), 5 (hằng ngày), 10 (nhánh).
+- Loại trong bảng cấu hình task: 3, 4, 7, 14.
+
+Không được nhầm chúng. Task type 14 được một manager riêng sử dụng cho nhiệm vụ hướng dẫn thế giới. Client nhận danh sách, push tiến độ, push trạng thái và yêu cầu nhận thưởng qua các endpoint riêng.
+
+Nhiệm vụ quốc gia và liên server còn có namespace request/push riêng. Điều đó cho thấy chúng nên được quản lý như domain server riêng, không chỉ là một loại nhiệm vụ UI khác.
+
+### Hướng thiết kế cho game server
+
+1. Tách định nghĩa chức năng khỏi quyền mở khóa của từng người chơi.
+2. Tách định nghĩa nhiệm vụ khỏi instance, tiến độ, chuyển tiếp và nhận thưởng.
+3. Tách nhiệm vụ thường khỏi hoạt động quốc gia/liên server.
+4. Ghi nhận mua hàng và nhận thưởng bằng transaction idempotent gắn với ledger tiền tệ/inventory.
+5. Dùng API có kiểu dữ liệu và version rõ ràng; không sao chép nguyên trạng giao thức client cũ.
+
+### Giới hạn bằng chứng
+
+Các phân tích này xác nhận hành vi client và cấu trúc request/push quan sát được. Chúng chưa chứng minh cách server tính điểm hoạt động quốc gia, xử lý cạnh tranh mua hàng, quyết định điều kiện đủ tư cách hay thực thi giao dịch. Muốn kết luận các phần đó cần handler/server source hoặc dữ liệu runtime tương ứng.
+
+---
+
+- 2026-12-15: Bổ sung phần giải thích consumer mở khóa, cửa hàng, nhiệm vụ và hoạt động quốc gia/liên server theo mục 23 của đặc tả.
