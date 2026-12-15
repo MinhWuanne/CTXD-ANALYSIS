@@ -403,3 +403,36 @@ Sources: [ActRecover.lua](../battle/scheduler/action/ActRecover.lua), [ActDodge.
 3. Trace `BuffEffectTable.lua` selectively by status/buff IDs, not by copying its entire visual-effect catalogue into the combat rules.
 4. Inspect the remaining specialized buff players for exact behavior of shields, seal, taunt, evolution, and linking.
 5. Inspect the authoritative battle snapshot/replay payloads for examples of buff add/remove, shield absorption, revive, dodge, and multi-hit action trees.
+
+
+## 17. Localized APK configuration branch selection
+
+### 17.1 Evidence collected from the Vietnamese-localized package
+
+**CONFIRMED:** The decoded localized APK Manifest is `C:\\CTXD_ANALYSIS\\decoded_manifest\\AndroidManifest.xml`. Its application metadata contains `android.app.lib_name = QQSG` and AndroidX startup entries, but no `build_channel` metadata entry.
+
+**CONFIRMED:** The localized Lua `constant_config.lua` sets the packaged default:
+
+```lua
+ConstantConfig.buildChannel = "701"
+```
+
+**CONFIRMED:** `ClientLocalData.Init()` calls `org/cocos2dx/lua/AppActivity.getManifestValue("build_channel", callback)`. Its Lua callback only overwrites `ConstantConfig.buildChannel` when the returned string has positive length and is not `"null"`.
+
+**CONFIRMED:** `ProductLine.lua` assigns `ProductLine.UseNation = "Vietnam"` only for channels `411` and `412`. The branch for `701` does not assign `UseNation`.
+
+**CONFIRMED:** `ConfigData.lua` loads a regional configuration only when `ProductLine.UseNation` matches a recognized region; otherwise it loads `src.app.common.config.data.CN.ConfigData.lua`.
+
+### 17.2 Working source-selection decision
+
+**WORKING BASELINE — CN:** For this reverse-engineering project, use the CN configuration branch as the baseline dataset. This follows the packaged Lua default `701`, the absence of a `build_channel` entry in the decoded Manifest, and the loader's CN fallback when `UseNation` is unset.
+
+**Qualification:** The Java implementation of `getManifestValue()` was located in `smali_classes5/org/cocos2dx/lua/AppActivity.smali`, but the complete method body has not yet been inspected. Therefore, the runtime return value and any non-Manifest/native override are not yet independently confirmed. The CN branch is the agreed working baseline for analysis; do not describe the runtime channel as conclusively proven until that method is checked.
+
+### 17.3 Next configuration task
+
+1. Inspect the complete `getManifestValue(Ljava/lang/String;I)Ljava/lang/String;` method in `AppActivity.smali` if runtime certainty is needed.
+2. Trace `ConfigData.lua` includes from the CN branch.
+3. Locate the shared `HeroConfig.lua` and CN hero data files under `app/common/config`.
+4. Commit only the files actually loaded by the selected CN branch; do not import the unrelated NHK dataset.
+
