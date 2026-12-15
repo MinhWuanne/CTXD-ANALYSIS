@@ -388,7 +388,7 @@ The consumer establishes the following request flow:
 
 **Sources:** `ConfigData_task.lua`, `MissionMgr.lua`, `MissionViewMgr.lua`, and `WRwjxMgr.lua`.
 
-The CN task table contains 757 rows with observed fields `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Observed `type` distribution is 3: 134 rows, 4: 447 rows, 7: 172 rows, and 14: 4 rows. Observed `sub_type` values are 0 and 1. These raw config `type` values must not be conflated with the player task-list request types below.
+The CN task table contains 757 rows with observed fields `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Observed `type` distribution is 3: 134 rows, 4: 447 rows, 7: 172 rows, and 14: 4 rows. Observed `sub_type` values are 0 and 1. Every row has a `next_task_id` field; the inspected CN data uses `0` as a terminal sentinel, and every non-zero target resolves within the 757-row table. The four type-14 records form the observed chain `15001 -> 15002 -> 15003 -> 15004 -> 0`. These raw config `type` values must not be conflated with the player task-list request types below.
 
 The mission client defines a separate task-list type enum:
 - 3 = main task;
