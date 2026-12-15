@@ -326,3 +326,120 @@ Warnings may be allowed for optional art/text fields, but missing gameplay-criti
 ## 13. Current implementation decision
 
 Proceed with **Admin + server configuration foundation first**. Implement the generic config-pack, draft, validation, approval, audit, publish, and rollback infrastructure before building specialized hero/store/task screens. Do not hard-code CTXD enum assumptions into the new engine. Resolve each enum through consumer tracing and explicit Hoa Linh design decisions.
+
+## 14. Consumer-traced behavior: feature unlocks, stores, and tasks (CONFIRMED / PARTIAL)
+
+This section records behavior verified from the uploaded client consumers. It deliberately separates static configuration from player-specific state returned by the server.
+
+### 14.1 Feature catalog and unlock state
+
+**Sources:** `ConfigData_func.lua`, `FunctionNewMgr.lua`, `UnLockMgr.lua`, and `UIPowerAccess.lua`.
+
+- The function catalog contains 78 rows and exposes the fields `func_id`, `func_name`, `func_desc`, `conditions`, `pic`, and `show`.
+- `UnLockMgr.Init()` loads the catalog through `Config.GetData("func")`.
+- The actual unlocked set is initialized separately by `UnLockMgr.InitList(list)`, whose input is server-provided player state. A server push with `data.num` appends the corresponding `funcId` to this local set and removes matching lock marks.
+- `GetUnLockState(funcid)` checks membership in that server-provided set; `-1` is treated as always unlocked.
+- `conditions` is used as the text shown when a locked control is selected. The inspected consumer does not parse it as a rule expression.
+- `FunctionNewMgr` receives newly unlocked function records individually. It joins each pushed `itemId` to `func.func_id`; a matching catalog row with `show == 0` is queued for the unlock announcement UI. This is presentation behavior, not the authoritative unlock decision.
+- `UIPowerAccess` requests `player@getStrongerWays`. Its response supplies per-entry fields including `accessTips`, `formPointName`, `opened`, `limitFunc`, `type`, `itemId`, and `pic`. The client uses `limitFunc` to look up the explanatory `conditions` string and uses `opened` to select the UI state.
+
+**Hoa Linh requirements:**
+- Model feature definitions separately from per-player unlock grants.
+- Store unlock predicates as typed, versioned rules evaluated by the game server; do not treat localized `conditions` text as executable logic.
+- Represent unlock events idempotently and persist the grant source, timestamp, actor/system, and config version.
+- Keep announcement policy (whether and how to show an unlock notification) separate from the unlock itself.
+- Validate that every feature reference used by access entries resolves to a feature definition.
+
+### 14.2 Store catalog and purchase flow
+
+**Sources:** `ConfigData_store.lua` and `StoreMgr.lua`.
+
+The CN store table contains 272 rows. Its observed fields are:
+
+| Field | Observed representation | Current interpretation |
+|---|---|---|
+| `id` | Numeric-looking string | Static offer/row identifier |
+| `type` | Numeric-looking string | Store category/type selector; 30 distinct values occur |
+| `items` | Comma-delimited string | Reward descriptor; observed prefixes include `randomWeight`, `gold`, `item`, and `soul` |
+| `times` | Numeric-looking string | Quantity/count parameter; exact server meaning remains open |
+| `cost` | Comma-delimited string | Currency/resource descriptor; 22 distinct prefixes occur |
+| `limit` | Optional comma-delimited string | Purchase restriction descriptor; observed prefixes include `official`, `forceLv`, `nga`, `contend`, `kindom`, `playerLevel`, and `storeLv` |
+
+The consumer establishes the following request flow:
+
+1. `StoreMgr.SetEnterTypes(type)` delegates category selection to `StoreConstant.GetTypes(type)`.
+2. Selecting a category sends a list request represented by `{name = "getList", type = curStoreType}` through `StoreData:LoadListDatas()`.
+3. The UI is populated from returned item, currency, and refresh data.
+4. Before purchase, the client checks remaining purchase count and calls `CheckValidByIndex(index)`. Some store categories permit selecting a purchase quantity.
+5. A purchase request is represented by `{name = "buy", storeId = ..., num = ...}` and sent through `StoreData:LoadBuyData()`.
+6. The client refreshes item/currency presentation only after the data manager reports success.
+7. Refresh operations use the data manager's refresh path and display a limit/cost confirmation when required.
+
+**Important boundary:** `StoreData.lua`, `StoreConstant.lua`, and the server implementation were not included in the uploaded consumer set at the time of this analysis. Therefore the exact transport envelope, server response schema, store-type mapping, reset windows, limit semantics, and meaning of `times` are not yet confirmed. Client-side checks are UX safeguards only; the server must revalidate stock, eligibility, limits, currency, price, and reward grant atomically.
+
+**Hoa Linh requirements:**
+- Normalize offers, reward bundles, currency costs, eligibility predicates, purchase limits, reset policies, and store placement into typed entities.
+- Use explicit reward/cost line items rather than comma-delimited strings.
+- Define whether an offer is single-purchase, quantity-based, refreshable, time-limited, or stock-limited.
+- Make purchase processing transactional and idempotent; persist the price/config version actually charged.
+- Treat all client-calculated affordability and remaining-count values as advisory.
+
+### 14.3 Task catalog and player task lifecycle
+
+**Sources:** `ConfigData_task.lua`, `MissionMgr.lua`, `MissionViewMgr.lua`, and `WRwjxMgr.lua`.
+
+The CN task table contains 757 rows with observed fields `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Observed `type` distribution is 3: 134 rows, 4: 447 rows, 7: 172 rows, and 14: 4 rows. Observed `sub_type` values are 0 and 1. These raw config `type` values must not be conflated with the player task-list request types below.
+
+The mission client defines a separate task-list type enum:
+- 3 = main task;
+- 4 = achievement task;
+- 5 = daily task;
+- 10 = branch task.
+
+Player task states are:
+- 1 = not accepted;
+- 2 = in progress;
+- 3 = finished and reward already claimed;
+- 4 = failed.
+
+The observed protocol and state flow:
+
+- List request: `task@getList` with `{type = taskType}`; successful responses expose `data.tasks`. Daily-task responses additionally populate `dailyLive`.
+- Progress push: `push@taskRequestChange` carries task type, task VID, request ID, current value, required value, request name, and completion state. The client updates the matching request in its cached task.
+- Task-state push: `push@taskChange` replaces/updates the task record for the relevant task type and task VID.
+- Reward request: `task@getRewards` with `{type = taskType, vid = vid}`; successful responses expose `rewardList`.
+- Daily activity progress uses `push@dailyLiveness`; activity chest rewards use `task@getDailyTaskBoxReward` with the configured activity-level ID.
+- Task UI data is cached by task type and task VID; the client uses server state and completion flags to determine actionable/red-point presentation.
+
+`WRwjxMgr` separately loads `Config.GetData("task")` and indexes rows whose config `type == "14"` by config `id`. It receives guided-task progress objects containing `taskId`, `taskVid`, and `requestList`. Its visibility is gated by player level (shown in a level window above 11 and below 20; cleared at level 20 or above). This confirms that task config type 14 is consumed by a dedicated world-guidance path, not by the four mission list types as a simple one-to-one enum.
+
+**Hoa Linh requirements:**
+- Separate immutable task definitions from per-player task instances and progress events.
+- Model task objectives as typed predicates with explicit target, current progress, completion policy, and reset scope.
+- Model task transitions as a directed graph. Validate missing targets, unintended cycles, unreachable definitions, and ambiguous branching.
+- Keep task acceptance, completion, reward claim, failure, and expiry as server-authoritative state transitions.
+- Make reward claims idempotent and transactional; never infer claim eligibility from a client completion flag.
+- Separate ordinary missions, guided/world tasks, nation tasks, and cross-server activities into explicit task domains while sharing reusable objective/reward primitives.
+
+### 14.4 Nation and cross-server task domains
+
+**Sources:** `WNTaskMgr.lua`, `NationTaskUIMgr.lua`, `NationTaskMgr.lua`, `KfgzTaskMgr.lua`, `KfyzTaskMgr.lua`, and `AllStarGameTaskMgr.lua`.
+
+- The world task manager consumes nation-task snapshots and push events, including task ID, turn/task state, request progress, and edict progress.
+- Edict data includes a request list, serial/serial ceiling, completion state, and a separate state value used by red-point logic.
+- Edict retrieval is routed to different request namespaces for normal nation, cross-country, cross-server expedition, and other modes (for example `nation@getEdictTask`, `cross@nation@getEdictTask`, and `yz@nation@getEdictTask`).
+- Nation-task UI managers subscribe to distinct push namespaces for normal, cross, expedition, and other regional modes.
+- Cross-server expedition reward claiming is represented by `yz@getNationTaskReward` with `{target = id}`.
+- The inspected manager files mostly coordinate views and push-driven state; they do not establish the authoritative scoring, scheduling, matching, or reward rules.
+
+**Design boundary:** These activities should be separate domain modules with server-owned schedules, scopes, participants, rounds, scoring, and reward ledgers. Do not fold them into the ordinary `task_definition` table solely because the UI labels all of them as tasks.
+
+### 14.5 Remaining evidence required
+
+1. Upload and inspect `StoreData.lua`, `StoreConstant.lua`, and relevant store views to confirm store type routing, request envelopes, response fields, and refresh behavior.
+2. Trace server-side handlers (if available) for `getList`, `buy`, `task@getList`, `task@getRewards`, and nation-task endpoints.
+3. Inspect all four type-14 task rows and their UI/model consumers to determine the exact guided-task semantics.
+4. Inspect localization and navigation consumers for `conditions`, `intro`, `access`, and `next_task_id`.
+5. Verify task graph integrity and identify whether `next_task_id` supports linear progression only or server-selected branching.
+6. Inspect daily activity-level definitions and reward claim state transitions.
+
