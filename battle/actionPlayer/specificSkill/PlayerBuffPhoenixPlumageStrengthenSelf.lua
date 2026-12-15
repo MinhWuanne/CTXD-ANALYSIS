@@ -1,0 +1,3 @@
+local PlayerBuffPhoenixPlumageAbsorbDamage = class("PlayerBuffPhoenixPlumageAbsorbDamage", BattleCls.CPlayerBuffExecute)
+
+return PlayerBuffPhoenixPlumageAbsorbDamage
