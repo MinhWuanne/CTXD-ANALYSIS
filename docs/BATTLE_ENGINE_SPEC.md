@@ -519,3 +519,94 @@ ConstantConfig.buildChannel = "701"
 3. Trace recruitment UI/logic to explain `version` and record selection.
 4. Trace evolution UI/logic to establish resource costs, requirements, and progression constraints; the mapping table alone only proves ID relationships.
 5. Locate the other CN tables for hero attributes, skills, growth, breakthrough, awakening, equipment/treasure interactions, and formation bonuses. Keep combat formulas separate from presentation metadata.
+
+
+## 19. CN shared configuration loader and progression tables
+
+### 19.1 CN loader inventory
+
+**CONFIRMED:** `config/common/data/CN/ConfigData.lua` initializes `ConfigData` and requires the following CN modules, in this order:
+
+1. `ConfigData_c.lua`
+2. `ConfigData_experience.lua`
+3. `ConfigData_func.lua`
+4. `ConfigData_hero.lua`
+5. `ConfigData_item_access_info.lua`
+6. `ConfigData_kindom.lua`
+7. `ConfigData_soldier.lua`
+8. `ConfigData_world_city.lua`
+9. `ConfigData_world_city_road.lua`
+10. `ConfigData_fog.lua`
+11. `ConfigData_official.lua`
+12. `ConfigData_store.lua`
+13. `ConfigData_random_name.lua`
+14. `ConfigData_treasure_lvlup.lua`
+15. `ConfigData_token.lua`
+16. `ConfigData_task.lua`
+17. `ConfigData_resources_pic.lua`
+18. `ConfigData_tips.lua`
+19. `ConfigData_hero_recruitment.lua`
+20. `ConfigData_item_transfer.lua`
+21. `ConfigData_camp_city_road.lua`
+22. `ConfigData_camp_city.lua`
+23. `ConfigData_campaign.lua`
+24. `ConfigData_guide_task.lua`
+25. `ConfigData_jl_exp.lua`
+26. `ConfigData_wanted_task_group.lua`
+27. `ConfigData_push_message.lua`
+28. `ConfigData_troop_buff.lua`
+29. `ConfigData_camp_fog.lua`
+30. `ConfigData_kfkingdom_division.lua`
+31. `ConfigData_decoration_up_lv.lua`
+32. `ConfigData_hero_evolution.lua`
+33. `ConfigData_skill_evolution.lua`
+34. `ConfigData_version.lua`
+35. `ConfigData_nation_buff_domain.lua`
+36. `ConfigData_gem_stone_lv_exp_and_activate.lua`
+
+**Implementation consequence:** The CN configuration branch is a collection of separately named data modules loaded by a common entry point. The new project should preserve this separation at the domain/schema level, but should not execute imported Lua as server configuration. Convert verified source data into validated, versioned records with explicit schemas and provenance.
+
+### 19.2 Newly inspected CN tables
+
+The following files have been committed under `config/common/data/CN/` and inspected for table shape and record count.
+
+| Source table | Records | Fields | Confirmed role / limitation |
+|---|---:|---|---|
+| `ConfigData_c.lua` | 185 | `id`, `intro`, `param`, `type` | Generic keyed parameters; each `param` requires consumer tracing before assigning semantics |
+| `ConfigData_experience.lua` | 191 | `level`, `exp`, `champ_exp`, `reward` | Level-indexed experience and reward configuration; exact distinction between `exp` and `champ_exp` requires consumer tracing |
+| `ConfigData_skill_evolution.lua` | 133 | `id`, `skill_id`, `new_skill_id` | Directed skill-ID replacement/evolution mappings; requirements and costs are not encoded in these three fields |
+| `ConfigData_soldier.lua` | 24 | `id`, `type`, `intro`, `action_name` | Soldier type/action presentation mapping; combat stats are not present in this table |
+| `ConfigData_treasure_lvlup.lua` | 141 | `id`, `exp` | Treasure-level experience thresholds/cost curve; consuming code must establish exact interpretation |
+| `ConfigData_troop_buff.lua` | 14 | `id`, `type`, `debuff`, `name`, `pic`, `intro`, optional `param` | Troop-level buff catalogue metadata and parameter strings; not the complete runtime battle-buff implementation |
+| `ConfigData_decoration_up_lv.lua` | 278 | `id`, `quality`, `lv`, `active_attr`, `exp` | Decoration level/quality progression and attribute activation markers; attribute payload/effect still requires related tables and consumers |
+| `ConfigData_jl_exp.lua` | 151 | `id`, `exp` | Experience progression curve; exact subsystem denoted by `jl` remains OPEN |
+ 
+**CONFIRMED:** The inspected Lua table fields are serialized as strings in the source, including numeric-looking IDs and values. The new database/import layer must parse numeric fields deliberately according to a per-field schema; do not globally coerce every string to a number because fields such as localization keys, action names, and compound parameter expressions are textual.
+
+### 19.3 Evidence boundaries and unresolved semantics
+
+- **CONFIRMED:** `ConfigData.lua` loads the above modules plus 27 additional modules listed in §19.1.
+- **CONFIRMED:** `ConfigData_skill_evolution` contains the source and destination skill identifiers, but does not itself prove evolution prerequisites, resource consumption, or battle effects.
+- **CONFIRMED:** `ConfigData_troop_buff` includes human-readable localization keys, icon identifiers, a debuff flag, type IDs, and optional compact parameter strings.
+- **OPEN:** The consumer code for each table has not yet been traced end-to-end. In particular, the meanings of `ConfigData.c.type/param`, `experience.exp/champ_exp`, `jl_exp`, soldier `type`, decoration `active_attr`, and troop-buff parameter tokens remain unverified.
+- **OPEN:** These tables do not establish the complete hero base-stat model, skill damage formula, troop initiative, or authoritative battle resolution.
+
+### 19.4 Admin/configuration-system implications
+
+The following are **design requirements for the Hoa Linh reimplementation**, not claims about CTXD's original server architecture:
+
+1. Each imported configuration family must have its own schema, validation rules, and version.
+2. Admin editing must operate on structured fields rather than raw Lua text or opaque serialized blobs.
+3. Compound source fields such as `param` must be parsed into typed domain structures only after their grammar and consumers are understood; preserve the original raw value for traceability.
+4. Every imported record should retain source provenance: APK branch (CN working baseline), source file, source record ID, import batch, and review status.
+5. Configuration changes should be staged, validated, diffed, approved, and published as an immutable version. Game servers should pin or explicitly migrate to a published configuration version.
+6. Runtime player state and mutable inventory/progression must be stored separately from static game-balance configuration.
+7. Admin actions that alter live economy, player state, or published balance data require permission checks and audit events.
+
+### 19.5 Next analysis pass
+
+1. Inspect the shared configuration access layer (for example `ConfigData.GetData`, lookup/index builders, and reload logic) to learn how tables are indexed and consumed.
+2. Trace the consumers of `experience`, `skill_evolution`, `soldier`, `treasure_lvlup`, `troop_buff`, `decoration_up_lv`, and `jl_exp`.
+3. Inspect the remaining CN modules in §19.1, prioritizing hero stats/skills, item/equipment, progression, tasks/rewards, city/world, and economy.
+4. Build an asset/UI inventory from the CTXD source tree separately from the data and battle specifications. Record screen identifiers, resource paths, UI component classes, navigation entry points, and functional dependencies.
+5. Keep the master Hoa Linh architecture specification separate from source reverse-engineering notes: the latter records evidence; the former records the new system's implementation decisions and accepted requirements.
