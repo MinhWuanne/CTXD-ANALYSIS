@@ -288,3 +288,118 @@ Until stronger evidence is available:
 ## 13. Change log
 
 - 2026-12-15: Initial specification from inspection of BattleMgr, BattleScheduler, RoundFactory, RoundBase, RoundBattleRunning, ActFactory, ActBase, ActGroup, ActSkill, ActHurt, PlayerBase, and PlayerMultiHitSupported.
+
+
+## 14. Follow-up analysis: simulation test harness, battle state, grid, and buffs
+
+### 14.1 Simulation manager is a test-mode controller, not a local combat formula engine
+
+**CONFIRMED:** `BattleSimMgr` defines three UI/test modes: `NONE`, `WHEEL`, and `SOLO`. Its `StartWheel` and `StartSolo` methods send test requests (`test@tickBattle` or `test@battle`) and update queue/win counters from server responses. `RunAdv` sends parameters to `test@smallMoniBattle` (aptitude, breakthrough level, awakening, treasure IDs/level, failure count, group count).
+
+**CONFIRMED:** `WatchBattle` delegates playback to `BattleMgr.WatchBattle(..., BattleType.Sim)` when a battle ID exists, or to `BattleMgr.PlayerReplayFile` when a replay file exists.
+
+**INFERENCE:** The inspected `BattleSimMgr.lua` is a test orchestration/UI layer and does not itself implement the combat-resolution algorithm. This narrows, but does not settle, the question of where simulation outcomes are calculated: the server-side test endpoints and any other simulator modules remain uninspected.
+
+Source: [BattleSimMgr.lua](../battle/simulator/BattleSimMgr.lua).
+
+### 14.2 Battle snapshot and troop schema
+
+**CONFIRMED:** `Battle:Init` creates attacker and defender side records from the battle snapshot. Side-level fields include name, max HP, force/player identifiers, army ID, player level, fight power, portrait, captain name, duplicate-army flag, kill count, and headframe.
+
+**CONFIRMED:** Each side's troop list is built from `attacker` / `defender` entries using `Troop:InitWithTroopData`; optional chariots are initialized separately. Each side also receives a list of battle-wide troop buffs from `attTroopBuffList` / `defTroopBuffList`.
+
+**CONFIRMED:** A normal troop payload is consumed for fields including position, side/attacker flag, IDs, hero name/ID/portrait/sex, aptitude, star, quality, awakening, soldier name/ID/action, level, HP/max HP, SP/max SP, terrain type/value, initial buffs, skill ID/type/target metadata, boss/helper/NPC flags, display flag, and kill count.
+
+**CONFIRMED:** Skill initialization normalizes some NPC skill IDs (IDs at or above 1,000,000 are divided by 1,000), looks up `first_intro` in `BattleMgr.SkillsConfig`, then passes the skill ID through `BattleHelper.ConvertSkill`. Resource troops are assigned an ordinary resource-troop skill; other troops are assigned the ultimate skill type.
+
+**CONFIRMED:** Troop buff state is stored by unique buff ID (`uId`). `AddBuff` rejects a buff whose ID is already in the troop's `buffsRemoved` history; `RemoveBuff` removes the active entry, clears its owner location, and records its ID in that history. `RemoveAllBuffs` records all currently active IDs before clearing the active map.
+
+Sources: [Battle.lua](../battle/data/Battle.lua), [Troop.lua](../battle/data/Troop.lua).
+
+### 14.3 Formation coordinate systems
+
+**CONFIRMED:** `BattleConfig` defines a standard formation grid of 5 rows × 5 columns per side (`ROW_COUNT = 5`, `COLUMN_COUNT = 5`), with defender locations offset by 25. It separately defines compact positions of 3 × 3 per side, with defender compact locations offset by 9.
+
+**CONFIRMED:** `ConverMiniLoc2Loc` converts compact position IDs into the standard 5-column coordinate system while preserving the side. `GetSide`, `GetRow`, and `GetColumn` derive side and grid coordinates from the standard location ID.
+
+**CONFIRMED:** `ROW_FIGHTING_MINI = 2` is used by `IsFighting` to identify the first two rows as the fighting rows in this coordinate model.
+
+**Implementation note:** Keep compact incoming position IDs separate from canonical 5×5 battle locations in the webgame. Do not assume the compact 3×3 payload means the entire battle uses only nine slots per side.
+
+Source: [BattleConfig.lua](../battle/config/BattleConfig.lua).
+
+### 14.4 Buff representation and command categories
+
+**CONFIRMED:** `Buff:Init` reads `buffId`, unique ID `uId`, total rounds (`round`), and current rounds (`curRound`). It builds a list of buff commands from three payload categories:
+- `status`: semicolon-separated status tokens;
+- `attr`: semicolon-separated attribute modifiers;
+- `linkIds`: linked target locations, combined with `linkType`.
+
+**CONFIRMED:** `BuffCmd` represents each command as one of `STATUS`, `ATTR`, or `LINKING`. Attribute payloads are parsed into attribute name, increase/decrease direction, and value; percentage-style values are converted from the supplied numeric representation. A special `stl` prefix is parsed as a stolen-attribute command.
+
+**CONFIRMED:** Some status tokens carry parameters, including levels for several shield/evolution statuses and SP for the seal status. The client tracks mutable state for selected statuses (e.g. shield broken/charges and seal SP/broken state).
+
+**CONFIRMED:** `BuffCmd:AbsorbDamage` contains client-side absorption checks for fire, water, earth, metal, and magic shield statuses. Water shield absorbs ultimate damage; earth shield absorbs non-ultimate damage; metal/magic shield consume a level on the first hit of a multi-hit sequence when a level remains. Fire shield absorbs damage while its state is handled as breakable.
+
+**CONFIRMED:** `BuffCmd:ResistDamageForOther` handles white-tiger shield charges, seal, and male/female sword statuses. The white-tiger shield consumes a level on the first hit; seal and sword states are marked broken on the first hit.
+
+**CONFIRMED:** `BuffCmd:Break` marks fire and magic shields broken. `ChangeSP` changes the seal status's internal SP.
+
+**Important limit:** These methods establish client-side status bookkeeping and presentation hooks. They do not prove the complete server-side damage precedence, shield stacking order, or all immunity/cleanse rules.
+
+Sources: [Buff.lua](../battle/data/Buff.lua), [BuffCmd.lua](../battle/data/BuffCmd.lua).
+
+### 14.5 Buff command player and action coupling
+
+**CONFIRMED:** `BuffCmdPlayerFactory.CreatePlayer` chooses a specialized presentation/player class based on command type and status. It has specialized players for several shield types, seal, evolution, sword, taunt, bloodthirsty, disappearance, and selected linking effects; other statuses fall back to generic status/linking players. Attribute commands use an attribute player.
+
+**CONFIRMED:** `BuffCmdAbstractPlayer` loads presentation metadata from `BuffEffectTable.buff`, keyed by status, attribute, or linking type, and optionally specializes it by buff ID. It preloads configured effects, attaches effects to troop/hero display layers, manages listeners, and disposes those effects when the buff presentation ends.
+
+**CONFIRMED:** `PlayerAddBuff` adds the buff to the troop entity, starts the corresponding buff-command players, and coordinates associated child actions:
+- HP increase attributes can trigger a matching `RECOVER` child action.
+- HP decrease attributes can trigger a matching `HURT` child action.
+- SP increase/decrease attributes can trigger matching SP or ultimate-ready/end child actions.
+- stun, silence, or chaos applied while a troop is casting can interrupt its ultimate cast presentation.
+- stun, silence, chaos, or disappearance can trigger an ultimate-skill-end child action.
+- burning/bleeding statuses can trigger a matching hurt child action.
+- shift-location and evolution statuses can trigger their corresponding child action types.
+
+**CONFIRMED:** `PlayerRemoveBuff` removes the buff and processes associated child actions. Breaking a breakable buff can trigger child hurt/dodge/evade actions using hit timing/effect metadata; shift-location and evolution removals can also trigger related child actions.
+
+**CONFIRMED:** `PlayerRecover` applies a recover amount only if the troop is not dead, unless the action is explicitly marked as revive. `PlayerDie` avoids reapplying death if the troop is already dead and may play a killer SP child action.
+
+**Interpretation:** The battle action stream contains not only visible attacks but also state-transition actions nested under buff application/removal. A faithful replay engine must preserve these child actions and their parent-child ordering instead of deriving all secondary effects from the buff name alone.
+
+Sources: [BuffCmdPlayerFactory.lua](../battle/buffCmdPlayer/BuffCmdPlayerFactory.lua), [BuffCmdAbstractPlayer.lua](../battle/buffCmdPlayer/BuffCmdAbstractPlayer.lua), [PlayerAddBuff.lua](../battle/actionPlayer/PlayerAddBuff.lua), [PlayerRemoveBuff.lua](../battle/actionPlayer/PlayerRemoveBuff.lua), [PlayerRecover.lua](../battle/actionPlayer/PlayerRecover.lua), [PlayerDie.lua](../battle/actionPlayer/PlayerDie.lua).
+
+### 14.6 Additional action semantics
+
+**CONFIRMED:** `ActRecover` interprets a negative `hp` payload as a positive recovery amount (`recover = -hp`). This is consistent with the factory's mapping of negative-HP `HURT` payloads to recovery actions.
+
+**CONFIRMED:** `ActDodge` is a typed action consumed by `PlayerDodge`, which uses the multi-hit-supported player base and delegates each dodge event to the target troop entity.
+
+**CONFIRMED:** `ActRemoveBuff` carries both `buffId` and unique `uId`; the runtime removal path uses `uId` to find and remove the exact active buff instance.
+
+Sources: [ActRecover.lua](../battle/scheduler/action/ActRecover.lua), [ActDodge.lua](../battle/scheduler/action/ActDodge.lua), [ActRemoveBuff.lua](../battle/scheduler/action/ActRemoveBuff.lua), [PlayerDodge.lua](../battle/actionPlayer/PlayerDodge.lua).
+
+## 15. Updated verified conclusions
+
+| Topic | Updated result | Status |
+|---|---|---|
+| Simulation manager | Test orchestration/UI; sends test requests and delegates battle viewing | CONFIRMED |
+| Simulation combat formula | Not present in inspected BattleSimMgr; server/other simulator modules remain open | OPEN |
+| Battle snapshot | Builds attacker/defender records, troop lists, chariots, and side-wide buffs | CONFIRMED |
+| Troop payload | Carries hero, soldier, HP/SP, terrain, skill, buff, and display metadata | CONFIRMED |
+| Formation | Standard 5×5 per side; compact 3×3 IDs map into canonical locations | CONFIRMED |
+| Buff commands | Status, attribute, and linking categories | CONFIRMED |
+| Buff damage absorption | Several shield/status checks implemented client-side | CONFIRMED as client logic; server precedence OPEN |
+| Buff-triggered actions | Add/remove buff players coordinate nested hurt/recover/SP/ultimate/shift actions | CONFIRMED |
+| Hero configuration source | Located outside battle subtree at common/config; not yet committed to this repository | OPEN |
+
+## 16. Next source files and questions
+
+1. Inspect `BattleSimView.lua` to document the test UI, data counters, queue behavior, and any further server endpoints.
+2. Locate and commit shared configuration from `app/common/config/HeroConfig.lua` and determine which `ConfigData_hero.lua` variant the localized client actually loads (`CN` or `NHK`). Do not copy both large data variants until the loader path/selection is established.
+3. Trace `BuffEffectTable.lua` selectively by status/buff IDs, not by copying its entire visual-effect catalogue into the combat rules.
+4. Inspect the remaining specialized buff players for exact behavior of shields, seal, taunt, evolution, and linking.
+5. Inspect the authoritative battle snapshot/replay payloads for examples of buff add/remove, shield absorption, revive, dodge, and multi-hit action trees.
