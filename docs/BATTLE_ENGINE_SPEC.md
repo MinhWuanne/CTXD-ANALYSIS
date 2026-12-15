@@ -799,7 +799,7 @@ The client defines task-list types 3 (main), 4 (achievement), 5 (daily), and 10 
 - `task@getRewards` accepts `type` and `vid`; the successful response exposes `rewardList`.
 - Daily activity uses `push@dailyLiveness` and `task@getDailyTaskBoxReward`.
 
-The static task table is a separate domain: 757 rows with `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Its raw config type distribution (3/4/7/14) is not the same enum as the mission list type values. In particular, `WRwjxMgr` selects config rows where `type == "14"` and indexes them by `id` for guided world-task presentation.
+The static task table is a separate domain: 757 rows with `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Its raw config type distribution (3/4/7/14) is not the same enum as the mission list type values. In particular, `WRwjxMgr` selects config rows where `type == "14"` and indexes them by `id` for guided world-task presentation. Every CN task row has a `next_task_id`; `0` is used as a terminal sentinel, and all non-zero targets resolve within the table. The four type-14 rows form `15001 -> 15002 -> 15003 -> 15004 -> 0`.
 
 ### 23.4 Nation and cross-server activities
 
