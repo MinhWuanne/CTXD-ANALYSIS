@@ -315,7 +315,7 @@ Warnings may be allowed for optional art/text fields, but missing gameplay-criti
 
 ## 12. Open investigations before implementation
 
-1. Upload `StoreData.lua` and `StoreConstant.lua`, then inspect their parsers, store type routing, response contracts, and refresh/reset behavior.
+1. Trace server-side handlers and store views to confirm the server response schema, refresh/reset policy, and purchase transaction semantics; the client model and category modules are now uploaded and consumer-traced.
 2. Trace server-side handlers for feature unlock grants, store listing/purchase, ordinary task progress/reward claims, and nation/cross-server task endpoints.
 3. Inspect localization dictionaries for `fromserver_hero_*`, `fromserver_func_*`, and `fromserver_task_*` to distinguish display keys from rule identifiers.
 4. Trace item and currency definitions to validate every store reward/cost reference.
@@ -436,10 +436,137 @@ The observed protocol and state flow:
 
 ### 14.5 Remaining evidence required
 
-1. Upload and inspect `StoreData.lua`, `StoreConstant.lua`, and relevant store views to confirm store type routing, request envelopes, response fields, and refresh behavior.
+1. Inspect relevant store views and server handlers to confirm presentation-only fields, response schemas, refresh/reset policy, and authoritative purchase semantics; `StoreData.lua` and `StoreConstant.lua` are now uploaded and traced.
 2. Trace server-side handlers (if available) for `getList`, `buy`, `task@getList`, `task@getRewards`, and nation-task endpoints.
 3. Inspect all four type-14 task rows and their UI/model consumers to determine the exact guided-task semantics.
 4. Inspect localization and navigation consumers for `conditions`, `intro`, `access`, and `next_task_id`.
 5. Verify task graph integrity and identify whether `next_task_id` supports linear progression only or server-selected branching.
 6. Inspect daily activity-level definitions and reward claim state transitions.
 
+
+
+### 14.6 Store module trace: category routing, transport, cache mutation, and validation
+
+**Sources:** `StoreMgr.lua`, `StoreData.lua`, `StoreConstant.lua`, and `ConfigData_store.lua`.
+
+#### Category registry and routing
+
+The client declares store category IDs in `StoreConstant.lua`:
+
+| ID | Constant | Observed role |
+|---:|---|---|
+| 0 | `none` | No active store |
+| 1 | `blackStore` | Black market |
+| 2 | `imperialDisposableStore` | Imperial one-time store |
+| 3 | `imperialStore` | Imperial store |
+| 4 | `nationDisposableStore` | Nation one-time store |
+| 5 | `nationStore` | Nation store |
+| 6 | `awakeningStore` | Awakening store |
+| 7 | `chamberDisposableStore` | Chamber one-time store |
+| 8 | `chamberStore` | Chamber store |
+| 9 | `landMineWarDisposableStore` | Land-mine-war one-time store |
+| 10 | `landMineWarStore` | Land-mine-war store |
+| 11 | `warCraftStore` | War-craft store |
+| 12 | `mysteryStore` | Hero-soul / mystery store |
+| 13 | `tokenStore` | Military-order store |
+| 14 | `gossipStore` | Hero-awakening store |
+| 15 | `chariotStore` | Chariot store |
+| 16 | `GloryStore` | Glory store |
+| 18 | `CrossServiceArena` | Cross-server arena store |
+| 19 | `CrossServiceNationTask` | Cross-server nation-task store |
+| 20 | `CrossServiceNationTaskET` | Cross-server special-soul store |
+| 21 | `HeroStarStore` | Hero-star store |
+| 22 | `ArenaCelebrateStore` | Arena celebration store |
+| 23 | `GoldSoul` | Gold-soul store |
+| 24–28 | `GreenSuits` through `RedSuits` | Five suit/fortune-item quality stores |
+| 29 | `Corps` | Corps store |
+
+There is no declared ID 17. Do not infer a missing category from the numeric gap.
+
+`GetTypes(type)` returns the set of tabs/categories presented for an entry point:
+- A fixed set of single-category entry points returns only the requested type. This set includes black market, awakening, mystery, war-craft, imperial one-time, gossip, land-mine-war one-time, glory, arena-celebration, and corps.
+- For `GloryStore`, when `PlayerData.startServerDay >= 20`, category 20 (`CrossServiceNationTaskET`) is appended. When the same day condition holds and feature `JJXT` is enabled, category 23 (`GoldSoul`) is also appended.
+- `CrossServiceArena` returns categories 18, 19, and 22.
+- Other categories default to the requested type followed by `type - 1`.
+- The `GreenSuits` entry point is a special case returning categories 24, 25, 26, 27, and 28.
+- `CheckType` currently returns its input unchanged; it performs no filtering or validation.
+
+`StoreMgr.SetEnterTypes` stores this result in `validStoreTypes`. `SwitchShopType` selects a category, then requests its list. Mystery and hero-star stores can use a dedicated mystery-store view; dialog mode opens a dedicated dialog view. Store entry points and tab categories are therefore distinct concepts and must not be collapsed into one enum in Hoa Linh.
+
+The category registry attempts to become read-only by installing `__newindex`. This only intercepts writes to absent keys; existing keys can still be overwritten. Treat the client table as conventionally constant, not as a robust immutable registry.
+
+#### Observed transport contracts
+
+`StoreData.lua` defines these request signatures and mutable parameter templates:
+
+| Client operation | Network signature | Parameter fields |
+|---|---|---|
+| Check buy list | `store@checkBuyList` | `types` |
+| Enter/load store | `store@enterStore` | `type` |
+| Buy offer | `store@buyItem` | `storeId`, `num` |
+| Refresh store | `store@refresh` | `type` |
+
+The normal list flow sends `store@enterStore` with the selected category ID. On success, the client expects:
+- `refreshTime`, `canRefresh`, and `cost` for refresh presentation;
+- `items`, where each row contains nested `item`, a `cost` array, `storeId`, `boughtTimes`, `maxTimes`, `pass`, `limit`, `hasNum`, optional `countdownTime`, and optional `chariotNotice`;
+- `resource`, an array of balances keyed by `type` and `itemId`, with `num` and `name`;
+- top-level `countdownTime`, passed into item normalization.
+
+The nested `item` fields copied by the client include `itemId`, `type`, `num`, `pic`, `quality`, `name`, `intro`, `introAdditional`, `expireDays`, `price`, `rare`, and `heroInfo`. These are observed client expectations, not a complete server schema guarantee.
+
+A purchase sends `store@buyItem` with `storeId` and `num`. The client treats `UserDefine.MsgRecvOK` as success and does not inspect a purchase response payload before updating its local cache. A refresh sends `store@refresh` with the current list request's category ID; on success it expects refresh metadata, `items`, and `resource`.
+
+The check-buy-list method expects a response map keyed by category ID and maps values into the current tab order. However, `StoreMgr.LoadViewTopButtonInfo` currently derives red-point values locally through `RedPointMgr.GetStoreState("store" .. type)`; its network check-buy-list call is commented out in the inspected source. Do not assume that the declared check-buy-list protocol is active in this screen path.
+
+#### Client-side item normalization and filtering
+
+- Item rows are normalized into `itemInfo` plus a separate `buyInfo` cost-line array.
+- The visible list is filtered through `CheckStoreItem`, which excludes keys present in `StoreConstant.GetLimitItems()`. When feature `JJXT` is disabled, the client adds the suppression key `101_5510`.
+- Items are sorted by `storeId` in descending order.
+- The client derives a shared `isShowTimesTip` flag if offer maximum purchase counts differ, or if the common maximum is not 1; when set, it marks every visible offer to display a count label.
+- The client sets `canBuy` using `maxTimes ~= boughtTimes`, not a greater-than-or-equal comparison.
+- `GetLeftBuyNumByIdx` returns `maxTimes - boughtTimes`, except `maxTimes == 0` is treated as one remaining purchase. This is client presentation behavior; the meaning of zero and unlimited/one-time semantics require server confirmation.
+
+#### Purchase and refresh state transitions
+
+1. `StoreMgr.TryToBuyItemByIndex` checks the locally calculated remaining count.
+2. It calls `StoreData.CheckValidByIndex` to compare each cost line against the cached resource balances. It has special UI paths for selected store categories that allow quantity selection.
+3. `StoreMgr.Buy` resolves the selected row's `storeId`, sets `num` (default 1), queues a callback, and invokes `LoadBuyData`.
+4. On a successful network status, `LoadBuyData` calls `UpdateBoughtData` using the requested quantity. The client increments local `boughtTimes`, optionally increments `hasNum` by the per-offer item quantity, recalculates `canBuy`, and subtracts each cost line multiplied by purchase quantity from the cached resource balance.
+5. The manager then refreshes the relevant item and currency presentation. Token-store purchases instead trigger a full list reload.
+6. Refresh checks cached `canRefresh`, compares the diamond balance with the cached refresh cost, and may show a confirmation dialog. The server response replaces refresh metadata, items, and resource balances.
+
+These are optimistic local cache mutations after a success status. They do not establish the server's transaction order, inventory grant format, idempotency behavior, or whether the response can partially fail.
+
+#### Correctness risks observed in the client
+
+- `SetRequestParams` mutates shared module-level request parameter tables and does not clear old fields before applying new ones. Category and purchase quantity values can therefore persist between calls or data-manager instances. A server/client implementation should construct a fresh immutable request object per operation.
+- `SetRequestParams` indexes `requestInfos[params.name]` without validating that the operation exists; an unknown name can cause a nil dereference.
+- `CheckValidByIndex` only changes the result to insufficient when it finds a matching cached resource line with an inadequate balance. A missing matching resource line is not explicitly rejected. Its special diamond/gold override checks `data.name` on the wrapper row rather than the normalized `data.itemInfo.name`, so the intended override may not execute.
+- The affordability check subtracts one unit of cost, while the purchase flow can request a quantity greater than one. Quantity-scaled affordability is not established by this method.
+- `GetLeftBuyNumByIdx` and `canBuy` use client-cached counters and cannot enforce concurrent purchase limits.
+- `UpdateBoughtData` assumes `item_idx`, `itemDatas`, `costDatas`, and all relevant cost lines remain valid when the callback executes. Stale responses or overlapping requests could invalidate these assumptions.
+- `RefreshData` reuses the category from the mutable list request template. This is another reason request state must be isolated per operation.
+- The client considers a successful transport status sufficient to mutate counters and costs; it does not reconcile authoritative post-purchase balances or granted items from a response payload in this method.
+
+These are reverse-engineering findings about the legacy client, not recommendations to reproduce its behavior.
+
+#### Hoa Linh requirements
+
+- Define a normalized `StoreCategory` registry with explicit `entryPoint` to `tabCategory` relationships, feature gates, server-day gates, and deterministic ordering. Avoid arithmetic category inference such as `type - 1`.
+- Define typed `StoreOffer`, `StoreOfferCostLine`, `StoreOfferRewardLine`, `PurchaseLimitPolicy`, `StoreSchedule`, and `StoreRefreshPolicy` records. Preserve legacy IDs only as import/source identifiers.
+- Build each API request from a fresh DTO with strict schema validation; never reuse mutable parameter templates across requests.
+- The purchase API must validate offer availability, eligibility, quantity bounds, all cost lines, stock, and all applicable limits on the server. Debit costs, grant rewards, update counters, and write the transaction ledger in one database transaction.
+- Require an idempotency key for purchase attempts. Enforce uniqueness at the transaction boundary to prevent duplicate charges/rewards after retries.
+- Persist the exact offer/config version, unit prices, quantity, currency debits, reward grants, player, server, and transaction outcome.
+- Return an authoritative purchase receipt including resulting balances, granted rewards, updated purchase counters, and limit/stock state. The client should reconcile from this receipt instead of locally synthesizing authoritative state.
+- Model refresh as a separate server-authoritative transaction with explicit refresh currency, cost, eligibility, reset window, and refresh counter. The client-side `canRefresh` flag is advisory only.
+- Add tests for stale category state, missing currency rows, multi-currency costs, quantity greater than one, concurrent final-slot purchases, duplicate idempotency keys, refresh-limit races, and config changes during an in-flight purchase.
+
+#### Evidence still open
+
+- The client code does not prove whether `maxTimes == 0` means unlimited, one purchase, or a special server-defined behavior.
+- The reset period and semantics of `refreshTime`, `canRefresh`, and `countdownTime` require server handlers and store-view inspection.
+- The exact meaning of `pass`, `limit`, `hasNum`, `price`, and `times` remains incomplete.
+- Server-side validation, concurrency control, transaction atomicity, retry/idempotency, and reward-grant behavior cannot be established from these client consumers.
+- The dynamic store-category conditions are client-observed presentation rules; server eligibility and availability must be traced independently.
