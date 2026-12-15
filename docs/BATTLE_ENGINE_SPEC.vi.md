@@ -771,3 +771,62 @@ Nên dùng các bản ghi môi trường và khu vực được khai báo tườ
 ---
 
 - 2026-12-15: Bổ sung bản dịch các mục 20–22 từ đặc tả tiếng Anh mới nhất: nơi tiêu thụ cấu hình, lớp truy cập Config, loader CN, lựa chọn khu vực và luồng XML StaticData.
+
+
+## 23. Truy vết consumer của mở khóa tính năng, cửa hàng và nhiệm vụ (ĐÃ XÁC NHẬN / MỘT PHẦN)
+
+Nguồn là các file consumer đã tải lên dưới `analysis/consumers/app/` và các bảng CN dưới `config/source/data/CN/`. Phần này chỉ ghi nhận hợp đồng quan sát được ở client, không khẳng định đã tiếp cận phần triển khai server.
+
+### 23.1. Trạng thái mở khóa tính năng do server quản lý
+
+- `UnLockMgr` nạp metadata chức năng tĩnh từ `Config.GetData("func")`, nhưng khởi tạo danh sách chức năng đã mở khóa của người chơi riêng biệt từ danh sách do server cung cấp.
+- Push mở khóa mang ID chức năng trong `data.num`; client thêm ID đó vào tập đã mở khóa cục bộ và xóa các dấu khóa tương ứng.
+- `GetUnLockState` kiểm tra phần tử có thuộc danh sách hay không; `-1` được xem là luôn mở khóa.
+- Trường `conditions` được hiển thị như văn bản giải thích. Consumer đã kiểm tra không có bộ đánh giá biểu thức nào.
+- `FunctionNewMgr` đối chiếu `itemId` trong push với `func_id`; `show == 0` trong danh mục quyết định bản ghi có được xếp hàng để thông báo mở khóa hay không.
+- `UIPowerAccess` lấy đề xuất tăng sức mạnh qua `player@getStrongerWays`; phản hồi gồm metadata mở khóa/trình bày như `opened` và `limitFunc`.
+
+### 23.2. Thao tác cửa hàng được ủy quyền cho StoreData
+
+- Việc chọn danh mục cửa hàng được ủy quyền cho `StoreConstant.GetTypes`.
+- Tải danh sách bắt đầu với `name = "getList"` và `type` cửa hàng đã chọn.
+- Mua hàng bắt đầu với `name = "buy"`, `storeId` gửi lên server và `num` được yêu cầu.
+- Client thực hiện kiểm tra sơ bộ số lượt mua còn lại, điều kiện/chi phí và chọn số lượng. Sau khi data manager báo thành công, client cập nhật phần trình bày inventory/tiền tệ.
+- Bảng cửa hàng tĩnh CN có 272 bản ghi với các trường `id`, `type`, `items`, `times`, `cost` và `limit` tùy chọn. `type` có 30 giá trị phân biệt. Descriptor phần thưởng, chi phí và giới hạn được mã hóa dưới dạng chuỗi.
+- `StoreData.lua` và `StoreConstant.lua` không có trong thư mục consumer được tải lên ở thời điểm phân tích trước đó, vì vậy việc phân tích descriptor chính xác, cấu trúc phản hồi, cửa sổ reset và ánh xạ danh mục cửa hàng vẫn CHƯA RÕ trong phạm vi phần đặc tả battle này.
+
+### 23.3. Giao thức nhiệm vụ thông thường
+
+Client định nghĩa loại danh sách nhiệm vụ 3 (chính), 4 (thành tựu), 5 (hằng ngày) và 10 (nhánh), cùng trạng thái người chơi 1 (chưa nhận), 2 (đang thực hiện), 3 (hoàn thành và đã nhận thưởng) và 4 (thất bại).
+
+- `task@getList` nhận loại nhiệm vụ và trả về `data.tasks`; dữ liệu nhiệm vụ hằng ngày còn có `dailyLive`.
+- `push@taskRequestChange` cập nhật mục tiêu/request theo `taskVid` và `requestId`, gồm tiến độ hiện tại và tiến độ yêu cầu.
+- `push@taskChange` cập nhật trạng thái cấp nhiệm vụ.
+- `task@getRewards` nhận `type` và `vid`; phản hồi thành công cung cấp `rewardList`.
+- Hoạt động hằng ngày dùng `push@dailyLiveness` và `task@getDailyTaskBoxReward`.
+
+Bảng task tĩnh là domain riêng: 757 hàng với `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id` và `name` tùy chọn. Phân bố `type` cấu hình thô (3/4/7/14) không phải enum loại danh sách nhiệm vụ. Cụ thể, `WRwjxMgr` chọn các hàng config có `type == "14"` và lập chỉ mục theo `id` để hiển thị nhiệm vụ hướng dẫn thế giới. Mọi hàng task CN đều có `next_task_id`; 0 là dấu kết thúc, mọi đích khác 0 đều tồn tại trong bảng. Bốn hàng type 14 tạo thành chuỗi `15001 -> 15002 -> 15003 -> 15004 -> 0`.
+
+### 23.4. Hoạt động quốc gia và liên server
+
+Các manager nhiệm vụ quốc gia được điều khiển bằng snapshot server và push event. Code đã kiểm tra định tuyến việc lấy chiếu thư qua namespace thường, liên server và viễn chinh, đồng thời dùng endpoint nhận thưởng riêng cho viễn chinh. Các manager này xác lập trường và tên event mà client nhìn thấy, nhưng không xác lập lịch, cách phân giải vòng, tính điểm, điều kiện tham gia hoặc cách tính thưởng có thẩm quyền.
+
+### 23.5. Hàm ý đối với battle/game server
+
+1. Định nghĩa chức năng, quyền mở khóa theo từng người chơi và chính sách thông báo mở khóa phải là các thực thể riêng.
+2. Mua cửa hàng phải được game server kiểm tra và commit nguyên tử; kiểm tra khả năng chi trả/giới hạn phía client chỉ mang tính tham khảo.
+3. Định nghĩa nhiệm vụ, instance nhiệm vụ của người chơi, tiến độ mục tiêu, chuyển tiếp và nhận thưởng phải là các bản ghi/dịch vụ riêng.
+4. Nhận thưởng nhiệm vụ và mua cửa hàng phải idempotent, gắn transaction với sổ cái tiền tệ/inventory.
+5. Hoạt động quốc gia và liên server cần trạng thái domain và lịch riêng do server quản lý, ngay cả khi tái sử dụng primitive mục tiêu/phần thưởng chung.
+6. Chỉ giữ tên giao thức client gốc làm bằng chứng dịch ngược. Hoa Linh nên cung cấp API có version và kiểu dữ liệu rõ ràng, thay vì sao chép envelope truyền tải chưa được tài liệu hóa.
+
+### 23.6. Bằng chứng còn thiếu
+
+- Tải lên `StoreData.lua` và `StoreConstant.lua` để xác định ánh xạ danh mục cửa hàng và cách phân tích phản hồi chính xác.
+- Truy vết handler server cho cửa hàng, nhiệm vụ thông thường, mở khóa và request nhiệm vụ quốc gia.
+- Kiểm tra bốn định nghĩa task type 14 và consumer model/view tương ứng.
+- Xác định `next_task_id` có hỗ trợ phân nhánh hay không và tiến trình nhiệm vụ do server lựa chọn hay không.
+
+---
+
+- 2026-12-15: Bổ sung bản dịch mục 23 từ đặc tả tiếng Anh, phản ánh truy vết consumer cho mở khóa tính năng, cửa hàng, nhiệm vụ thường và hoạt động quốc gia/liên server.
