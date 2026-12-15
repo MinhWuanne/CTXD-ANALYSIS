@@ -610,3 +610,50 @@ The following are **design requirements for the Hoa Linh reimplementation**, not
 3. Inspect the remaining CN modules in §19.1, prioritizing hero stats/skills, item/equipment, progression, tasks/rewards, city/world, and economy.
 4. Build an asset/UI inventory from the CTXD source tree separately from the data and battle specifications. Record screen identifiers, resource paths, UI component classes, navigation entry points, and functional dependencies.
 5. Keep the master Hoa Linh architecture specification separate from source reverse-engineering notes: the latter records evidence; the former records the new system's implementation decisions and accepted requirements.
+
+
+## 20. Configuration consumers mapped to game modules
+
+### 20.1 Consumer evidence from the localized Lua source
+
+The following direct references were found by searching the extracted localized `assets/src` tree:
+
+| Configuration key | Consumer file | Confirmed usage context |
+|---|---|---|
+| `skill_evolution` | `app/battle/BattleHelper.lua` | Iterates the evolution pairs while handling skill IDs |
+| `jl_exp` | `app/equipment/view/TabEquipRefine.lua` | Reads the table into local `xml` for equipment refinement UI |
+| `treasure_lvlup` | `app/equipment/view/TabTreasureStrength.lua` | Assigns table to `self.treasureExp` for treasure strengthening |
+| `experience` | `app/hero/view/HeroLvUpgradeView.lua` | Reads the table for hero level-up UI |
+| `soldier` | `app/hero/view/TabHeroAttr.lua` | Loads soldier data in the hero attribute tab |
+| `soldier` | `app/worldbase/control/WArmyMgr.lua` | Loads soldier definitions for world-army management |
+| `soldier` | `app/worldpve/control/PArmyMgr.lua` | Loads soldier definitions for PvE army management |
+| `decoration_up_lv` | `app/suits/view/TabSuitsLv.lua` | Reads the table for suit/decoration level progression |
+| `c` | `app/worldbase/control/WSendMgr.lua` | Reads generic configuration entries in world send management |
+
+**CONFIRMED:** These references establish that the listed configuration families are consumed by hero progression, equipment refinement, treasure strengthening, suit progression, battle skill-ID handling, and world-army/PvE army systems.
+
+**OPEN:** The search output does not show the full consumer functions, surrounding conditions, formulas, resource costs, or server request payloads. Do not infer exact progression costs or battle semantics from the table access alone.
+
+### 20.2 Domain map for the Hoa Linh reimplementation
+
+The following is a proposed reimplementation domain map derived from the confirmed consumer locations; it is not a claim that CTXD uses the same server architecture:
+
+- Hero Progression: hero experience and level-up requirements.
+- Skill Evolution: mapping from old skill IDs to evolved skill IDs, with prerequisites/costs to be established from additional consumers.
+- Army and Soldier Catalog: shared soldier definitions used by world-army and PvE army managers, and referenced by the hero attribute tab.
+- Equipment Refinement: refinement experience progression.
+- Treasure Strengthening: treasure experience progression.
+- Suit/Decoration Progression: quality/level/experience and attribute activation.
+- World Army Dispatch: generic `c` configuration lookup in the send-manager flow.
+- Battle Skill Compatibility: battle helper's use of skill-evolution mappings.
+
+### 20.3 Important configuration-loader gap
+
+**OPEN:** The first search did not locate the implementation of `Config.GetData` or the generic configuration access layer. The consumer code calls `Config.GetData(...)`, while the CN data modules assign tables to `ConfigData.<table>`. The bridge between these two layers—module initialization, key normalization, indexing, caching, and lookup behavior—must be located before specifying an equivalent server-side repository/API contract.
+
+### 20.4 Next inspection
+
+1. Locate the source file that defines `Config.GetData` and any initialization/index-building code.
+2. Inspect the complete consumer functions in the nine files listed above, including adjacent helper methods and server request calls.
+3. Trace `troop_buff` consumers by searching for buff IDs, icon/name keys, and the table's configuration registration mechanism; absence of a direct `GetData("troop_buff")` match does not prove the table is unused.
+4. Keep UI behavior, client-side presentation, and authoritative server rules as separate evidence categories.
