@@ -467,3 +467,96 @@ Khi ghi nhận kết quả, luôn phân biệt ba mức:
 ---
 
 **Tóm lại:** Hãy hình dung source battle client như một hệ thống nhận kịch bản trận đấu rồi tổ chức phát lại kịch bản đó. Nó cho ta hiểu rất rõ cách client tiếp nhận round, nhóm action, hiển thị sát thương và quản lý nhiều trạng thái buff. Nhưng để tái tạo chính xác toàn bộ game, vẫn phải tìm được hoặc kiểm chứng thêm phần quyết định kết quả chiến đấu, các quy tắc chỉ số và những dữ liệu cấu hình còn thiếu.
+
+
+## 19. Lớp truy cập cấu hình: dữ liệu được nạp và tra cứu như thế nào?
+
+Đến đây ta đã biết game có nhiều bảng cấu hình như tướng, kinh nghiệm, binh chủng, bảo vật và nhiệm vụ. Nhưng chỉ có file dữ liệu thôi thì chưa đủ: phải có một lớp đứng giữa để nạp các bảng và giúp những phần khác của game tra cứu chúng.
+
+Trong source, lớp đó là `Config`.
+
+### 19.1. ConfigData và Config là hai vai trò khác nhau
+
+Có thể hình dung:
+
+- `ConfigData` là nơi tập hợp các bảng dữ liệu đã được nạp.
+- `Config` là lớp cung cấp cách truy cập những bảng đó.
+- Các màn hình/chức năng game gọi `Config.GetData(...)` để lấy bảng cần dùng.
+
+Khi khởi tạo, `Config.lua` yêu cầu module tổng hợp `ConfigData`, rồi gán nó vào `Config.xml`. Tên `xml` ở đây là tên biến trong code; không có nghĩa tất cả dữ liệu trong registry đều là XML.
+
+### 19.2. Hai cách tra cứu đã xác nhận
+
+- `Config.GetData(key)` lấy thẳng bảng theo tên khóa, chẳng hạn bảng `hero`.
+- `Config.GetDataWithId(key, id)` duyệt bảng rồi dựng một bảng tra cứu mới, dùng giá trị của trường được chọn làm khóa.
+
+Ví dụ về mặt ý tưởng: thay vì mỗi lần phải duyệt toàn bộ danh sách tướng để tìm `id = 100`, code có thể dựng một bảng dạng `lookup[100]` trỏ đến bản ghi tướng tương ứng.
+
+Có hai điểm kỹ thuật cần nhớ:
+
+1. `Config.Init()` giữ sẵn hai bảng tra cứu tướng theo `id` và `champ_id`.
+2. Những lần gọi `GetDataWithId` khác tự dựng bảng tra cứu mới; không có cache index tổng quát trong chính cách triển khai đã kiểm tra.
+
+### 19.3. Một rủi ro trong cách triển khai gốc
+
+Nếu hai hàng có cùng khóa, hàng được duyệt sau sẽ ghi đè hàng trước. Nếu bảng bị thiếu hoặc rỗng, code có thể lỗi khi truy cập hàng đầu tiên.
+
+Đây là hành vi đã thấy trong client, không phải cách nên sao chép vào dự án mới. Với Hoa Linh, nên kiểm tra dữ liệu trước khi phát hành và từ chối publish khi khóa chính bị trùng hoặc dữ liệu bắt buộc bị thiếu.
+
+## 20. Các bảng cấu hình thực sự được chức năng nào sử dụng?
+
+Tìm tên một bảng mới chỉ cho biết bảng đó tồn tại. Tìm được nơi code gọi bảng mới giúp ta hiểu nó phục vụ chức năng nào.
+
+Các tham chiếu đã tìm thấy trong source cho thấy:
+
+| Bảng | Nơi sử dụng đã xác nhận | Có thể hiểu đơn giản |
+|---|---|---|
+| `skill_evolution` | `BattleHelper.lua` | Xử lý ánh xạ ID kỹ năng |
+| `jl_exp` | `TabEquipRefine.lua` | Giao diện tinh luyện trang bị |
+| `treasure_lvlup` | `TabTreasureStrength.lua` | Kinh nghiệm cường hóa bảo vật |
+| `experience` | `HeroLvUpgradeView.lua` | Dữ liệu tăng cấp tướng |
+| `soldier` | Tab thuộc tính tướng, quản lý quân đội thế giới và PvE | Danh mục/định nghĩa binh chủng |
+| `decoration_up_lv` | `TabSuitsLv.lua` | Tiến trình cấp bộ trang phục/trang sức |
+| `c` | `WSendMgr.lua` | Tham số cấu hình tổng quát trong luồng gửi quân |
+
+Điều này giúp chia dữ liệu thành các nhóm chức năng như tiến trình tướng, kỹ năng, quân đội, tinh luyện trang bị, bảo vật và trang phục.
+
+Tuy nhiên, chỉ biết một màn hình đọc bảng nào chưa đủ để kết luận chi phí nâng cấp hoặc công thức gameplay. Muốn biết chính xác, cần đọc toàn bộ hàm sử dụng, các điều kiện liên quan và request gửi lên server.
+
+## 21. Vì sao có nhiều bộ cấu hình khu vực?
+
+Game không nhất thiết dùng một bộ dữ liệu duy nhất cho mọi phiên bản. Source có cơ chế lựa chọn loader theo `ProductLine.UseNation`.
+
+Ví dụ, các channel 411/412 đặt khu vực là Việt Nam và chọn loader VN. Channel 701 không đặt khu vực trong nhánh riêng nên rơi vào nhánh mặc định CN. Đây là lý do cơ sở phân tích hiện tại chọn bộ cấu hình CN cho APK channel 701.
+
+Điểm cần phân biệt:
+
+- **Khu vực dữ liệu:** chọn bộ bảng Lua nào, chẳng hạn CN, VN, HK hoặc JP.
+- **Product/server routing:** ánh xạ build channel sang product ID và host máy chủ.
+- Hai việc này có liên quan qua build channel nhưng không phải cùng một chức năng.
+
+Loader CN tập hợp 36 module dữ liệu, từ tướng/chiến đấu, tiến trình/trang bị, vật phẩm/kinh tế, nhiệm vụ, bản đồ thế giới cho đến tài nguyên hiển thị. Việc loader khai báo và repository có đủ 36 module xác nhận rằng các file phụ thuộc đó hiện diện; nó không tự động chứng minh mọi trường trong các bảng đã được hiểu đầy đủ.
+
+## 22. Còn một luồng dữ liệu khác: XML StaticData
+
+Ngoài các bảng Lua đi qua `ConfigData` và `Config`, source còn có `StaticData.lua` để nạp dữ liệu XML từ `Data/Game/Config/`.
+
+Cơ chế này hoạt động theo kiểu lazy-load:
+
+1. Một chức năng yêu cầu một file XML.
+2. `GetStaticData(file)` tải và phân tích file đó nếu chưa được nạp.
+3. Kết quả được lưu trong `StaticData.xml[file]` để dùng lại.
+4. Thuộc tính của từng dòng XML được giữ dưới dạng chuỗi.
+
+Vì vậy, khi kiểm kê dữ liệu để xây dựng lại game, không nên chỉ tìm các file Lua. Cần kiểm kê riêng cả hai nguồn:
+
+- Bảng Lua: `ConfigData` / `Config`.
+- Bảng XML tĩnh: `StaticData`.
+
+### Gợi ý tổ chức cho Hoa Linh
+
+Nên tách cấu hình theo các khái niệm độc lập: môi trường triển khai, khu vực/nội dung, bảng cân bằng gameplay, dữ liệu tĩnh và metadata hiển thị. Không nên dùng một biến channel duy nhất để trộn tất cả các quyết định này.
+
+Endpoint và thông tin xác thực phải thuộc cấu hình triển khai bảo mật, không phải bảng cân bằng game. Mỗi gói cấu hình được phát hành nên có version, khu vực, phiên bản game tương thích, checksum và trạng thái kích hoạt.
+
+Các đề xuất này là hướng thiết kế cho Hoa Linh, không phải khẳng định kiến trúc nội bộ server CTXD được triển khai như vậy.
