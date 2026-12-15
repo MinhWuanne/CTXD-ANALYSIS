@@ -1,0 +1,140 @@
+
+ConfigData.soldier = 
+{
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20001",
+        type = "2",
+        id = "101",
+    },
+    {
+        action_name = "daodunbing",
+        intro = "fromserver_soldier_20002",
+        type = "1",
+        id = "201",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20003",
+        type = "3",
+        id = "301",
+    },
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20004",
+        type = "1",
+        id = "401",
+    },
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20005",
+        type = "1",
+        id = "501",
+    },
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20006",
+        type = "1",
+        id = "601",
+    },
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20007",
+        type = "2",
+        id = "701",
+    },
+    {
+        action_name = "qingqibing",
+        intro = "fromserver_soldier_20008",
+        type = "2",
+        id = "801",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20009",
+        type = "2",
+        id = "901",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20010",
+        type = "3",
+        id = "1001",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20011",
+        type = "3",
+        id = "1101",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20012",
+        type = "3",
+        id = "1201",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20013",
+        type = "4",
+        id = "1301",
+    },
+    {
+        action_name = "toushiche",
+        intro = "fromserver_soldier_20014",
+        type = "4",
+        id = "1401",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20015",
+        type = "4",
+        id = "1501",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20016",
+        type = "4",
+        id = "1601",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20017",
+        type = "4",
+        id = "1701",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20018",
+        type = "5",
+        id = "1801",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20019",
+        type = "5",
+        id = "1901",
+    },
+    {
+        action_name = "wunv",
+        intro = "fromserver_soldier_20020",
+        type = "5",
+        id = "2001",
+    },
+    {
+        action_name = "gongjianbing",
+        intro = "fromserver_soldier_20021",
+        type = "5",
+        id = "2101",
+    },
+    {
+        action_name = "yunshudui1",
+        type = "5",
+        id = "2201",
+    },
+    {
+        action_name = "yunshudui2",
+        type = "5",
+        id = "2301",
+    },
+}
