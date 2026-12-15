@@ -315,7 +315,7 @@ Warnings may be allowed for optional art/text fields, but missing gameplay-criti
 
 ## 12. Open investigations before implementation
 
-1. Trace server-side handlers and store views to confirm the server response schema, refresh/reset policy, and purchase transaction semantics; the client model and category modules are now uploaded and consumer-traced.
+1. Trace server-side handlers to confirm the authoritative store response schema, refresh/reset policy, purchase transaction semantics, and special mystery-store rules. The client model, category registry, and all four store views are now uploaded and consumer-traced.
 2. Trace server-side handlers for feature unlock grants, store listing/purchase, ordinary task progress/reward claims, and nation/cross-server task endpoints.
 3. Inspect localization dictionaries for `fromserver_hero_*`, `fromserver_func_*`, and `fromserver_task_*` to distinguish display keys from rule identifiers.
 4. Trace item and currency definitions to validate every store reward/cost reference.
@@ -570,3 +570,115 @@ These are reverse-engineering findings about the legacy client, not recommendati
 - The exact meaning of `pass`, `limit`, `hasNum`, `price`, and `times` remains incomplete.
 - Server-side validation, concurrency control, transaction atomicity, retry/idempotency, and reward-grant behavior cannot be established from these client consumers.
 - The dynamic store-category conditions are client-observed presentation rules; server eligibility and availability must be traced independently.
+
+
+### 14.7 Store view trace: presentation modes, quantity selection, and client-side defects
+
+**Sources:** `StoreView.lua`, `StoreDialogView.lua`, `StoreMysteryView.lua`, `StoreBuyNumCheckView.lua`, `StoreMgr.lua`, `StoreData.lua`, and `StoreConstant.lua`.
+
+#### Presentation modes and routing
+
+The store manager selects among three presentation modes:
+
+- **Standard store:** `StoreView` renders a horizontally scrollable item box, category tabs, red-point indicators, currency rows, refresh controls, purchase-limit labels, and sold-out/locked states.
+- **Dialog store:** `StoreDialogView` renders the store inside a dialog. It supports an injected `item_func` callback; when supplied, that callback receives the zero-based item index, normalized row data, UI control, and view instance, and replaces the default item renderer.
+- **Mystery / hero-star store:** `StoreMysteryView` is selected for category 12 (`mysteryStore`) and category 21 (`HeroStarStore`) when no explicit view override is supplied. It uses a dedicated six-slot layout and reads additional fields from the raw list response retained as `refreshData._data`.
+
+The presentation mode is not itself a store category. Dialog mode is also available through `OpenDialogStoreView`, while the dedicated mystery view is selected by category in `StoreMgr.Start`.
+
+#### Standard and dialog item presentation
+
+Both standard and dialog renderers consume the normalized `itemInfo` and `buyInfo` structures:
+
+- Item identity, name, quality, icon, and descriptive metadata are rendered from `itemInfo`.
+- One or two cost lines can be shown in the standard view. The dialog renderer uses the first cost line in its default item presentation.
+- `pass` controls whether the item is presented as eligible; when false, the UI shows the server-provided `limit` text and disables or blocks the normal purchase interaction.
+- `maxTimes` and `boughtTimes` drive remaining-purchase labels and sold-out presentation. A zero maximum suppresses the count label in these views.
+- Some category-specific items expose `chariotNotice`; the standard view can show a confirmation before proceeding and stores a one-shot confirmation callback.
+- Standard and dialog views use different item-label conventions and slightly different sold-out presentation. These are presentation differences, not evidence of different purchase authority.
+
+The standard view has explicit direct-purchase buttons for a category subset; other categories use the item-info click registration path. The direct-button category list is not identical to the category list that opens the quantity selector in `StoreMgr.TryToBuyItemByIndex`. In particular, `ArenaCelebrateStore` appears in the manager's quantity-selector list but not in the standard view's direct-button list. Treat these as separate UI routing rules, not as a single canonical category capability map.
+
+#### Quantity-selection workflow
+
+`StoreMgr.TryToBuyItemByIndex` opens `StoreBuyNumCheckView` for these categories:
+
+- `landMineWarStore` (10)
+- `gossipStore` (14)
+- `GloryStore` (16)
+- `CrossServiceArena` (18)
+- `CrossServiceNationTask` (19)
+- `CrossServiceNationTaskET` (20)
+- `chariotStore` (15)
+- `GoldSoul` (23)
+- `ArenaCelebrateStore` (22)
+- suit stores 24–28
+
+For these categories, the manager copies the selected item and global resource rows, then constructs a per-item `prices` array from the offer's `buyInfo` cost lines. The quantity dialog receives the offer, cost rows, a post-purchase callback, and a request callback that ultimately calls `StoreMgr.Buy(index, num, callback)`. Other categories call `StoreMgr.Buy(index)`, which defaults to quantity 1.
+
+`StoreBuyNumCheckView` computes a client-side maximum quantity by taking the minimum of the affordable quantity across cost lines:
+- For diamond and gold, it reads the current balance through `ValueModify`.
+- For other resources, it reads the matching balance copied into `cost_info`.
+- It divides each available balance by the corresponding unit price, floors the result, takes the minimum, and caps it at `MAX_BUY_NUM` when that value is positive.
+- `MAX_BUY_NUM` is initialized from `item_info.limit` or, if absent, `item_info.maxTimes`.
+
+The slider and displayed total price are client-side calculations. They are not authoritative purchase validation. The actual request still sends `storeId` and `num` to the store purchase endpoint.
+
+#### Mystery and hero-star store behavior
+
+The dedicated view consumes additional raw response fields beyond the common normalized item/resource model:
+
+- `items`: up to six displayed offers, each with nested `item`, `cost`, `boughtTimes`, and `maxTimes`, plus observed flags such as `hasFriendShip`, `inFormation`, and `isMustNeed`.
+- `freeFreshTimes` and `freeFreshMaxTimes`: displayed free-refresh counters.
+- `leftCount`: remaining refresh count for the mystery store presentation.
+- `freshCoin`: refresh-token/currency presentation value.
+- `leftAddTime`: countdown until a timed reload; when it expires, the view requests the store list again.
+- `resource`: the displayed store currency balance.
+
+The mystery view separately tracks offers containing heroes and offers marked as currently in formation. Before refreshing, it can show sequential confirmation prompts warning that hero or item opportunities may be skipped. These warnings are client UX behavior; server eligibility and refresh outcomes remain unverified.
+
+Mystery-store purchase handling differs from the common path:
+- The manager overrides the local affordability result for category 12.
+- The item button applies a diamond spending limit helper when the first cost line is diamond, then proceeds to the common purchase manager.
+- After a successful purchase, the mystery view displays the reward and reloads the store list.
+- Hero-star store presentation reuses the mystery view but changes currency/icon/text and hides some mystery-specific refresh controls.
+
+The client code does not establish whether these flags are authoritative, how free refreshes are consumed, or how the server selects replacement offers.
+
+#### Refresh and post-purchase presentation
+
+Standard and dialog views render refresh cost, a timer, and the server-provided `canRefresh` flag. The standard view suppresses refresh for selected categories, including glory, cross-server arena, special-soul, and gold-soul stores. The dialog view has a simpler refresh presentation. The mystery view has its own timed reload and refresh-confirmation flow.
+
+After a successful common purchase, `StoreMgr.RefreshBuyNum` asks the active view to redraw the purchased row and currency. Token-store purchases trigger a full list reload. Mystery-store purchases display a simple reward and reload the list. These callbacks are presentation synchronization; the underlying data manager still performs client-side cache mutation described in section 14.6.
+
+#### Confirmed client defects and correctness risks
+
+The following issues are directly visible in the inspected client source:
+
+1. **Dialog currency refresh references an undefined variable.** `StoreDialogView:ShowCurrencyByNum(data)` selects `data[1]`, but writes `num` to the label without defining it. The common post-purchase callback invokes this method with the updated currency rows, so the dialog currency display path is defective.
+2. **Quantity selector does not enforce its configured maximum in the setter.** `GetCanBuyNum` calculates and caps `can_buy_num`, but `SetBuyNum_` contains a commented-out `MAX_BUY_NUM` clamp. `Buy_` only checks the selected quantity against `can_buy_num`. The client-side maximum is therefore not consistently enforced at the slider setter boundary.
+3. **Quantity affordability is presentation-only.** The quantity dialog calculates affordable quantity from local balances and unit prices. The common `CheckValidByIndex` method checks one unit, and the server must validate the full requested quantity and every cost line.
+4. **Quantity callback contains a suspicious identifier.** The local completion callback invokes `self.callback(item_type, special_item_type, item_id, num, self.args_back)`; `special_item_type` is not defined in this view's inspected scope. The currently injected store callback may ignore the extra argument, but the default callback contract is not reliable.
+5. **Dialog resource rendering assumes at least one resource row.** Both dialog and standard refresh rendering read the first resource row without an explicit empty-array guard. The dialog currency refresh also has the undefined-variable defect above.
+6. **Mystery view assumes a specialized response shape.** It dereferences fields such as `freeFreshTimes`, `leftCount`, `items`, and `resource[1]`. Missing or partial payloads can break rendering unless the server contract guarantees them.
+
+These are client implementation defects or assumptions. They do not prove that the server accepts invalid purchases or mishandles currency.
+
+#### Hoa Linh requirements
+
+- Model presentation mode separately from store category and expose explicit per-category capabilities such as quantity selection, refresh, multi-currency pricing, custom item renderer, and special warning requirements.
+- Use a single typed offer DTO for standard and dialog views, with a separate typed mystery-store response DTO for refresh counters, timers, special flags, and six-slot presentation.
+- Treat client-computed affordable quantity and remaining purchase count as hints only. The server must validate requested quantity, all unit costs, total costs, eligibility, inventory/stock, and purchase limits atomically.
+- Return a purchase receipt containing authoritative balances, rewards, counters, and updated offer availability. All views should reconcile from the receipt or a refreshed authoritative snapshot.
+- Validate empty resource lists, absent optional fields, unknown currency types, and malformed special-store payloads without crashing the UI.
+- Make quantity-selector maximums explicit in the server response and enforce them both in UI controls and, critically, in the server transaction.
+- Replace callback queues with request correlation IDs or explicit operation results so out-of-order responses cannot refresh the wrong row or view.
+- Add automated tests for each presentation mode, category capability mapping, multi-currency quantity calculation, zero/negative price rejection, max-quantity enforcement, missing resource rows, dialog currency refresh, and mystery-store timer/refresh transitions.
+
+#### Evidence still open
+
+- The server-side response schemas and authoritative meanings of `pass`, `limit`, `maxTimes`, `boughtTimes`, `hasNum`, `countdownTime`, `leftCount`, `freeFreshTimes`, `freshCoin`, and `leftAddTime`.
+- Whether category-specific quantity selection is a deliberate business rule or only a legacy UI routing decision.
+- The server's handling of quantity greater than one, concurrent final purchases, retry/idempotency, and atomic multi-currency deduction.
+- The exact rules for mystery-store offer generation, free refresh consumption, warning flags, and hero-star store behavior.
+- Whether the dialog currency rendering defect is masked by other UI refresh behavior in production.
