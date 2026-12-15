@@ -377,3 +377,70 @@ Lý do: nếu chưa có versioning, validation, approval và rollback, các màn
 ---
 
 - 2026-12-15: Tạo guide tiếng Việt dựa trên đặc tả quản lý cấu hình và Admin; giải thích mô hình tướng, chức năng, cửa hàng, nhiệm vụ, quy trình phát hành và ranh giới bảo mật.
+
+
+## 15. Đã truy vết sâu hơn: cấu hình tĩnh khác với trạng thái người chơi
+
+Các module client mới được kiểm tra cho thấy một điểm rất quan trọng: bảng cấu hình chỉ mô tả chức năng/nhiệm vụ/offer, còn trạng thái thực tế của từng người chơi phần lớn đến từ server.
+
+### Mở khóa tính năng
+
+- Bảng `func` là danh mục metadata: ID, tên, mô tả, icon và cờ hiển thị.
+- Danh sách tính năng người chơi đã mở khóa được nạp riêng từ server.
+- `conditions` là nội dung giải thích hiển thị khi tính năng bị khóa, không phải biểu thức điều kiện được client thực thi.
+- Việc có hiện thông báo mở khóa hay không là chính sách UI riêng, không đồng nghĩa với việc cấp quyền mở khóa.
+
+Vì vậy, hệ thống mới cần tách **định nghĩa tính năng**, **quy tắc mở khóa**, **quyền mở khóa của từng người chơi** và **thông báo UI**.
+
+### Nhiệm vụ
+
+Client có nhiều khái niệm task không cùng một enum:
+
+- Bảng cấu hình task có type 3/4/7/14.
+- Danh sách nhiệm vụ người chơi có type 3/4/5/10.
+- Trạng thái task người chơi có các giá trị 1–4.
+- Task type 14 được một manager riêng sử dụng cho luồng hướng dẫn thế giới.
+
+Đừng gộp các loại này thành một trường enum. Cũng cần tách định nghĩa nhiệm vụ, tiến độ của người chơi, mục tiêu con, chuyển tiếp và việc nhận thưởng. Nhiệm vụ quốc gia/liên server cần domain riêng vì có lịch, phạm vi và trạng thái do server quản lý.
+
+### Cửa hàng: nhiều tầng logic hơn một danh sách sản phẩm
+
+Cửa hàng có ba lớp cần phân biệt:
+
+1. Điểm vào cửa hàng mà người chơi mở.
+2. Danh mục/tab được hiển thị sau khi áp dụng điều kiện.
+3. Chế độ trình bày: tiêu chuẩn, dialog hoặc mystery/hero-star.
+
+Một số danh mục có chọn số lượng; một số dùng view đặc biệt; điều kiện ngày server và tính năng có thể bổ sung tab. Không nên suy ra toàn bộ hành vi chỉ từ ID danh mục.
+
+Client tự tính khả năng mua, lượt còn lại và số lượng có thể mua, sau đó cập nhật cache cục bộ khi request thành công. Đây chỉ là cách UI phản ánh giao dịch, không phải bằng chứng về tính đúng đắn của giao dịch server.
+
+### Các lỗi/rủi ro client đã quan sát
+
+- Mẫu tham số request dùng chung có thể giữ lại trường từ lần gọi trước.
+- Kiểm tra chi phí một đơn vị không đủ để xác nhận mua nhiều đơn vị.
+- Thiếu dòng số dư tiền tệ không bị từ chối rõ ràng trong một nhánh kiểm tra.
+- Cập nhật cache lạc quan có thể gặp vấn đề nếu response cũ hoặc request chồng lấn.
+- View dialog có lỗi tham chiếu biến tiền tệ chưa định nghĩa.
+- Bộ chọn số lượng không thực thi nhất quán giới hạn tối đa tại setter.
+- Mystery store giả định payload có đủ các trường chuyên biệt.
+
+Những lỗi này thuộc client cũ; chúng không chứng minh server cũng có lỗi tương tự.
+
+### Kiến trúc nên áp dụng cho Hoa Linh
+
+- API mua phải kiểm tra giá, số lượng, điều kiện, giới hạn, tồn kho và mọi loại tiền ở server.
+- Trừ tiền, cấp thưởng, cập nhật bộ đếm và ghi ledger phải nằm trong một transaction nguyên tử.
+- Dùng idempotency key để tránh giao dịch lặp khi retry.
+- Trả purchase receipt có thẩm quyền để client cập nhật từ kết quả server, không tự suy diễn số dư/phần thưởng.
+- Mỗi request nên tạo DTO mới, có schema rõ ràng; không tái sử dụng object tham số có thể thay đổi.
+- Dùng registry danh mục có quan hệ entry point/tab tường minh, thay vì suy luận ID bằng phép tính.
+- Kiểm thử các trường hợp request chồng lấn, thiếu resource, nhiều loại tiền, mua số lượng lớn, tranh chấp slot cuối và refresh đồng thời.
+
+### Những gì vẫn chưa biết
+
+Source client chưa đủ để kết luận ý nghĩa server của `maxTimes == 0`, các trường `pass`, `limit`, `hasNum`, chu kỳ refresh, cách tạo offer mystery, quy tắc reset, tính nguyên tử và xử lý retry. Các handler server vẫn là bằng chứng cần có trước khi chốt thiết kế nghiệp vụ.
+
+---
+
+- 2026-12-15: Bổ sung guide theo các kết quả truy vết consumer mới về feature unlock, vòng đời task, danh mục và view cửa hàng.
