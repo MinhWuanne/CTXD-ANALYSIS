@@ -606,3 +606,168 @@ Các nội dung dưới đây là **yêu cầu thiết kế cho dự án tái tr
 3. Kiểm tra các module CN còn lại trong §19.1, ưu tiên chỉ số/kỹ năng tướng, vật phẩm/trang bị, tiến trình, nhiệm vụ/phần thưởng, thành trì/thế giới và kinh tế.
 4. Xây dựng danh mục asset/UI từ cây source CTXD một cách riêng biệt với đặc tả dữ liệu và battle. Ghi lại mã màn hình, đường dẫn tài nguyên, lớp UI component, điểm vào điều hướng và các phụ thuộc chức năng.
 5. Giữ đặc tả kiến trúc tổng thể Hoa Linh tách biệt với ghi chú dịch ngược source: tài liệu thứ hai ghi nhận bằng chứng; tài liệu thứ nhất ghi nhận quyết định triển khai và yêu cầu đã được chấp thuận cho hệ thống mới.
+
+
+## 20. Ánh xạ nơi sử dụng cấu hình vào các module chức năng
+
+### 20.1. Bằng chứng về nơi tiêu thụ cấu hình trong source Lua bản địa hóa
+
+Việc tìm kiếm trên cây source `assets/src` đã trích xuất cho thấy các tham chiếu trực tiếp sau:
+
+| Khóa cấu hình | File sử dụng | Ngữ cảnh sử dụng đã xác nhận |
+|---|---|---|
+| `skill_evolution` | `app/battle/BattleHelper.lua` | Duyệt các cặp tiến hóa khi xử lý ID kỹ năng |
+| `jl_exp` | `app/equipment/view/TabEquipRefine.lua` | Đọc bảng vào biến cục bộ `xml` cho giao diện tinh luyện trang bị |
+| `treasure_lvlup` | `app/equipment/view/TabTreasureStrength.lua` | Gán bảng vào `self.treasureExp` để cường hóa bảo vật |
+| `experience` | `app/hero/view/HeroLvUpgradeView.lua` | Đọc bảng phục vụ giao diện tăng cấp tướng |
+| `soldier` | `app/hero/view/TabHeroAttr.lua` | Tải dữ liệu binh chủng trong tab thuộc tính tướng |
+| `soldier` | `app/worldbase/control/WArmyMgr.lua` | Tải định nghĩa binh chủng cho quản lý quân đội thế giới |
+| `soldier` | `app/worldpve/control/PArmyMgr.lua` | Tải định nghĩa binh chủng cho quản lý quân đội PvE |
+| `decoration_up_lv` | `app/suits/view/TabSuitsLv.lua` | Đọc bảng phục vụ tiến trình cấp độ bộ trang phục/trang sức |
+| `c` | `app/worldbase/control/WSendMgr.lua` | Đọc các mục cấu hình tổng quát trong luồng quản lý gửi quân thế giới |
+
+**ĐÃ XÁC NHẬN:** Các tham chiếu này chứng minh những nhóm cấu hình nêu trên được sử dụng trong các hệ thống tăng cấp tướng, tinh luyện trang bị, cường hóa bảo vật, tiến trình bộ trang phục, xử lý ID kỹ năng chiến đấu và quản lý quân đội thế giới/PvE.
+
+**CHƯA RÕ:** Kết quả tìm kiếm chưa hiển thị toàn bộ hàm tiêu thụ, các điều kiện xung quanh, công thức, chi phí tài nguyên hoặc payload gửi lên server. Không suy ra chi phí tăng cấp chính xác hay ngữ nghĩa chiến đấu chỉ từ việc truy cập bảng cấu hình.
+
+### 20.2. Bản đồ domain cho dự án tái triển khai Hoa Linh
+
+Bản đồ domain dưới đây là đề xuất tái triển khai được suy ra từ các vị trí tiêu thụ đã xác nhận; không có nghĩa CTXD sử dụng cùng kiến trúc server:
+
+- **Tiến trình tướng (Hero Progression):** kinh nghiệm tướng và yêu cầu tăng cấp.
+- **Tiến hóa kỹ năng (Skill Evolution):** ánh xạ từ ID kỹ năng cũ sang ID kỹ năng sau tiến hóa; điều kiện/chi phí cần được xác minh qua các nơi sử dụng khác.
+- **Danh mục quân đội và binh chủng (Army and Soldier Catalog):** định nghĩa binh chủng dùng chung trong quản lý quân đội thế giới và PvE, đồng thời được tham chiếu trong tab thuộc tính tướng.
+- **Tinh luyện trang bị (Equipment Refinement):** tiến trình kinh nghiệm tinh luyện.
+- **Cường hóa bảo vật (Treasure Strengthening):** tiến trình kinh nghiệm bảo vật.
+- **Tiến trình bộ trang phục/trang sức (Suit/Decoration Progression):** phẩm chất, cấp độ, kinh nghiệm và kích hoạt thuộc tính.
+- **Điều phối quân đội thế giới (World Army Dispatch):** tra cứu cấu hình tổng quát `c` trong luồng của manager gửi quân.
+- **Tương thích kỹ năng chiến đấu (Battle Skill Compatibility):** việc BattleHelper sử dụng ánh xạ tiến hóa kỹ năng.
+
+### 20.3. Khoảng trống quan trọng trong lớp nạp cấu hình
+
+**CHƯA RÕ:** Lần tìm kiếm đầu tiên chưa tìm thấy phần triển khai `Config.GetData` hoặc lớp truy cập cấu hình tổng quát. Code tiêu thụ gọi `Config.GetData(...)`, trong khi các module dữ liệu CN gán bảng vào `ConfigData.<table>`. Cần tìm cầu nối giữa hai lớp này — khởi tạo module, chuẩn hóa khóa, đánh chỉ mục, cache và hành vi tra cứu — trước khi xác định hợp đồng repository/API tương đương ở phía server.
+
+### 20.4. Nội dung cần kiểm tra tiếp
+
+1. Tìm file source định nghĩa `Config.GetData` cùng logic khởi tạo và xây dựng index.
+2. Kiểm tra đầy đủ các hàm tiêu thụ trong chín file đã liệt kê, bao gồm helper lân cận và payload gửi request lên server.
+3. Truy vết nơi sử dụng `troop_buff` bằng cách tìm ID buff, khóa icon/tên và cơ chế đăng ký bảng cấu hình; không tìm thấy kết quả trực tiếp cho `GetData("troop_buff")` không chứng minh bảng này không được sử dụng.
+4. Tiếp tục phân loại riêng hành vi UI, phần hiển thị phía client và quy tắc có thẩm quyền ở server.
+
+## 21. Lớp truy cập cấu hình (ĐÃ XÁC NHẬN)
+
+Nguồn: `config/common/Config.lua` (được tải lên từ source client bản địa hóa).
+
+### 21.1. Khởi tạo và registry dữ liệu
+
+- `require "src.app.common.config.ConfigData"` tải module tổng hợp dữ liệu cấu hình.
+- `Config.xml = ConfigData or {}` gán registry tổng hợp vào lớp truy cập `Config`.
+- `Config.Init()` xây dựng hai bảng tra cứu tướng:
+  - `Config.tHERO_ID = Config.GetDataWithId("hero", "id")`
+  - `Config.tCHAMP_ID = Config.GetDataWithId("hero", "champ_id")`
+
+### 21.2. Các phương thức truy cập
+
+- `Config.GetData(key)` trả về trực tiếp `Config.xml[key]`. Hàm không clone dữ liệu, không kiểm tra hợp lệ và không bảo vệ trường hợp khóa không tồn tại.
+- `Config.GetDataWithId(key, id)` thực hiện:
+  1. Đọc bảng nguồn thông qua `GetData`.
+  2. Kiểm tra hàng đầu tiên có trường được yêu cầu hay không, sử dụng `tostring(id)`.
+  3. Duyệt bảng bằng `ipairs`.
+  4. Tạo một bảng tra cứu mới, dùng `v[tostring(id)]` làm khóa và trỏ mỗi giá trị đến hàng gốc tương ứng.
+- Nếu trùng khóa, bản ghi xuất hiện sau sẽ ghi đè bản ghi trước vì phép gán diễn ra theo thứ tự duyệt.
+- Bảng tra cứu được tạo lại ở mỗi lần gọi; cách triển khai này không có cache index dùng chung.
+- Phần triển khai giả định dữ liệu là bảng dạng mảng và không rỗng. Dữ liệu bị thiếu hoặc bảng rỗng có thể gây lỗi trước khi trả về một thông báo lỗi được kiểm soát.
+
+### 21.3. Giới hạn theo bằng chứng
+
+- **ĐÃ XÁC NHẬN:** Chỉ các index theo `hero.id` và `hero.champ_id` được giữ lại rõ ràng trong `Config.Init()`.
+- **ĐÃ XÁC NHẬN:** Những nơi gọi `GetDataWithId` khác sẽ nhận một bảng tra cứu mới, trừ khi chính nơi gọi lưu lại kết quả.
+- **CHƯA RÕ:** Thứ tự khởi động chính xác và vị trí gọi `Config.Init()`.
+- **CHƯA RÕ:** Có loader cấp trên nào chuẩn hóa khóa của các hàng, kiểm tra ID trùng hoặc bảo đảm bảng không rỗng hay không.
+- **CHƯA RÕ:** Cấu hình có thẩm quyền phía server có dùng cùng schema hay dùng nguồn dữ liệu khác.
+
+### 21.4. Hàm ý thiết kế cho Hoa Linh (đề xuất, không phải hành vi CTXD)
+
+Nên triển khai registry cấu hình có kiểu dữ liệu rõ ràng, bao gồm:
+
+- Kiểm tra schema trước khi kích hoạt.
+- Khai báo tường minh index chính và index thay thế.
+- Cảnh báo khi trùng khóa hoặc thiếu khóa.
+- Snapshot cấu hình bất biến, có version.
+- Xây dựng và cache index một lần cho mỗi version cấu hình.
+- Publish/rollback nguyên tử và lưu lịch sử audit trong Admin.
+- Tách dữ liệu hiển thị phía client khỏi tham số gameplay có thẩm quyền phía server.
+
+Không sao chép hành vi âm thầm ghi đè khi trùng ID của CTXD. Khóa chính bị trùng phải là lỗi khiến quá trình kiểm tra/publish không được thông qua.
+
+## 22. Các domain cấu hình và cơ chế lựa chọn khu vực (ĐÃ XÁC NHẬN)
+
+Nguồn: `config/source/data/CN/ConfigData.lua`, `config/source/ConfigData.lua`, `config/source/ProductLine.lua`, `config/source/GameConfig.lua` và `config/source/StaticData.lua`.
+
+### 22.1. Danh mục module cấu hình CN
+
+Loader CN yêu cầu 36 module dữ liệu (không tính chính file loader):
+
+- **Cốt lõi/tổng quát:** `c`, `func`, `tips`, `version`, `random_name`, `push_message`.
+- **Tướng và chiến đấu:** `hero`, `hero_evolution`, `skill_evolution`, `soldier`, `troop_buff`.
+- **Tiến trình/trang bị:** `experience`, `jl_exp`, `treasure_lvlup`, `decoration_up_lv`, `gem_stone_lv_exp_and_activate`.
+- **Vật phẩm/kinh tế:** `item_access_info`, `item_transfer`, `store`, `token`.
+- **Nhiệm vụ/nội dung:** `task`, `guide_task`, `wanted_task_group`, `campaign`.
+- **Thế giới/bản đồ:** `world_city`, `world_city_road`, `fog`, `kindom`, `official`, `kfkingdom_division`, `nation_buff_domain`.
+- **Bản đồ doanh trại/PvE:** `camp_city`, `camp_city_road`, `camp_fog`.
+- **Tài nguyên hiển thị:** `resources_pic`.
+
+Danh sách thư mục repository chứa loader cùng đầy đủ 36 file module CN mà loader yêu cầu. Điều này xác nhận tập phụ thuộc được khai báo trong loader CN đều hiện diện trong cây source đã tải lên.
+
+### 22.2. Lựa chọn dữ liệu theo khu vực
+
+File `ConfigData.lua` cấp cao nhất lựa chọn loader khu vực dựa trên `ProductLine.UseNation`:
+
+- Đài Loan -> HK
+- Hàn Quốc -> KOR
+- Việt Nam -> VN
+- Indonesia -> IDN
+- Singapore -> XM
+- Nhật Bản -> JP
+- Mỹ -> EN
+- Các trường hợp còn lại -> CN
+
+Trong `ProductLine.lua`, các build channel 411/412 gán `UseNation = "Vietnam"`; channel 701 đi theo nhánh mặc định và không gán quốc gia/khu vực. Vì vậy, APK bản địa hóa đã biết sử dụng channel 701 sẽ chọn loader CN, phù hợp với baseline CN đang được dùng để phân tích.
+
+### 22.3. Định tuyến product/server khi chạy
+
+`GameConfig.lua` ánh xạ các nhóm build channel sang product ID và cấu hình host máy chủ file. Ví dụ, channel 701/702 ánh xạ sang `product_id 70`; nhóm Việt Nam 411/412 ánh xạ sang `product_id 41`.
+
+Đây là vấn đề riêng với việc chọn loader dữ liệu Lua theo khu vực: ánh xạ channel sang product và lựa chọn cấu hình theo quốc gia có liên hệ với nhau thông qua giá trị build channel, nhưng không phải cùng một cơ chế.
+
+**Lưu ý vận hành:** Các endpoint trong cấu hình client được dịch ngược là cấu hình lịch sử; không được tái sử dụng chúng làm hạ tầng production cho Hoa Linh.
+
+### 22.4. Loader dữ liệu tĩnh XML riêng biệt
+
+`StaticData.lua` là một luồng dữ liệu riêng:
+
+- File XML được tải từ `Data/Game/Config/`.
+- `GetStaticData(file)` tải từng file XML theo kiểu lazy-load, tức chỉ tải khi được truy cập lần đầu.
+- Các hàng đã phân tích được cache trong `StaticData.xml[file]`.
+- Thuộc tính XML được sao chép vào các hàng dưới dạng thuộc tính chuỗi.
+
+Điều này có nghĩa CTXD có ít nhất hai domain cấu hình cần kiểm kê độc lập:
+
+1. Các module bảng Lua được tải qua `ConfigData` / `Config`.
+2. Các bảng XML tĩnh được tải lazy-load qua `StaticData`.
+
+### 22.5. Hàm ý kiến trúc Hoa Linh (đề xuất)
+
+Hệ thống cấu hình Admin nên phân biệt:
+
+- Định tuyến deployment/server (môi trường, khu vực, nhóm máy chủ).
+- Gói nội dung theo khu vực và locale.
+- Các bảng cân bằng gameplay.
+- Dữ liệu tĩnh và metadata hiển thị.
+- Tài nguyên chỉ dùng phía client và quy tắc gameplay có thẩm quyền phía server.
+
+Nên dùng các bản ghi môi trường và khu vực được khai báo tường minh thay vì các điều kiện ngầm dựa trên build channel. Endpoint và thông tin xác thực phải được lưu trong secrets/cấu hình triển khai, không đặt trong bảng cân bằng game. Mỗi gói cấu hình được phát hành cần khai báo version schema, khu vực, build game tương thích, checksum nội dung và trạng thái kích hoạt.
+
+---
+
+- 2026-12-15: Bổ sung bản dịch các mục 20–22 từ đặc tả tiếng Anh mới nhất: nơi tiêu thụ cấu hình, lớp truy cập Config, loader CN, lựa chọn khu vực và luồng XML StaticData.
