@@ -766,3 +766,57 @@ Admin configuration should distinguish:
 - client-only resources versus server-authoritative rules.
 
 Use explicit environment and region records rather than implicit build-channel conditionals. Keep endpoints and credentials in deployment secrets/configuration, never in game balance tables. Each published config pack should declare schema version, region, compatible game build, content checksum, and activation status.
+
+## 23. Feature unlock, store, and task consumer trace (CONFIRMED / PARTIAL)
+
+Sources are the uploaded consumer files under `analysis/consumers/app/` and CN tables under `config/source/data/CN/`. This section records client-observed contracts only; it does not claim access to server implementation.
+
+### 23.1 Feature unlock state is server-owned
+
+- `UnLockMgr` loads static feature metadata from `Config.GetData("func")`, but initializes the player's unlocked feature list separately from a server-provided list.
+- Unlock pushes carry the feature identifier in `data.num`; the client appends it to the local unlocked set and removes matching lock marks.
+- `GetUnLockState` is a membership check, with `-1` treated as always unlocked.
+- The `conditions` field is displayed as explanatory text. No expression evaluator is present in the inspected consumer.
+- `FunctionNewMgr` matches pushed `itemId` to `func_id`; catalog `show == 0` determines whether the unlock announcement is queued.
+- `UIPowerAccess` obtains stronger-way recommendations from `player@getStrongerWays`; the response includes unlock/presentation metadata such as `opened` and `limitFunc`.
+
+### 23.2 Store operations are delegated to StoreData
+
+- Store category selection is delegated to `StoreConstant.GetTypes`.
+- List loading is initiated with `name = "getList"` and the selected store `type`.
+- Purchase is initiated with `name = "buy"`, a server-facing `storeId`, and requested `num`.
+- The client performs preliminary checks for remaining purchase count, eligibility/cost, and quantity selection. It refreshes the displayed inventory/currency after a successful data-manager response.
+- The CN static store table has 272 records and fields `id`, `type`, `items`, `times`, `cost`, and optional `limit`. `type` has 30 distinct values. Reward, cost, and limit descriptors are encoded as strings.
+- `StoreData.lua` and `StoreConstant.lua` were not present in the uploaded consumer directory, so exact parsing, response shape, reset windows, and store category mapping remain OPEN.
+
+### 23.3 Ordinary mission protocol
+
+The client defines task-list types 3 (main), 4 (achievement), 5 (daily), and 10 (branch), with player states 1 (not accepted), 2 (in progress), 3 (finished and reward claimed), and 4 (failed).
+
+- `task@getList` accepts a task type and returns `data.tasks`; daily task data also includes `dailyLive`.
+- `push@taskRequestChange` updates an objective/request by `taskVid` and `requestId`, including current and required progress.
+- `push@taskChange` updates task-level state.
+- `task@getRewards` accepts `type` and `vid`; the successful response exposes `rewardList`.
+- Daily activity uses `push@dailyLiveness` and `task@getDailyTaskBoxReward`.
+
+The static task table is a separate domain: 757 rows with `id`, `type`, `sub_type`, `intro`, `access`, `next_task_id`, and optional `name`. Its raw config type distribution (3/4/7/14) is not the same enum as the mission list type values. In particular, `WRwjxMgr` selects config rows where `type == "14"` and indexes them by `id` for guided world-task presentation.
+
+### 23.4 Nation and cross-server activities
+
+Nation task managers are driven by server snapshots and push events. The inspected code routes edict retrieval through normal, cross-server, and expedition namespaces, and uses a separate reward endpoint for expedition rewards. These managers establish client-visible fields and event names, but not the authoritative scheduling, round resolution, scoring, eligibility, or reward calculation.
+
+### 23.5 Battle/game-server implications
+
+1. Feature definitions, per-player unlock grants, and unlock announcement policy must be separate entities.
+2. Store purchase must be validated and committed atomically by the game server; client affordability/limit checks are advisory only.
+3. Task definitions, player task instances, objective progress, transitions, and reward claims must be separate records/services.
+4. Task reward claims and store purchases must be idempotent and transactionally coupled to currency/inventory ledgers.
+5. Nation and cross-server activities require separate server-owned domain state and schedules, even if they reuse common objective and reward primitives.
+6. Keep the original client protocol names as reverse-engineering evidence only. Hoa Linh should expose versioned, typed APIs rather than reproduce undocumented transport envelopes.
+
+### 23.6 Open evidence
+
+- Upload `StoreData.lua` and `StoreConstant.lua` to determine exact store category mapping and response parsing.
+- Trace server handlers for store, ordinary task, unlock, and nation-task requests.
+- Inspect the four type-14 task definitions and the corresponding model/view consumers.
+- Determine whether `next_task_id` supports branching and whether task progression is server-selected.
