@@ -436,3 +436,86 @@ ConstantConfig.buildChannel = "701"
 3. Locate the shared `HeroConfig.lua` and CN hero data files under `app/common/config`.
 4. Commit only the files actually loaded by the selected CN branch; do not import the unrelated NHK dataset.
 
+
+
+## 18. CN hero database and presentation configuration
+
+### 18.1 Files and data roles
+
+**CONFIRMED:** The following CN-branch files are committed under `config/common`:
+
+- `HeroConfig.lua`: client-side hero presentation metadata and lookup/normalization functions.
+- `data/CN/ConfigData_hero.lua`: tabular hero records.
+- `data/CN/ConfigData_hero_evolution.lua`: directed mapping from one champion ID to its evolved ID.
+- `data/CN/ConfigData_hero_recruitment.lua`: recruitment-list records.
+
+### 18.2 ConfigData_hero schema and observed cardinalities
+
+**CONFIRMED:** The parsed CN hero table contains 1,090 records and 254 distinct `champ_id` values. Each record uses these fields:
+
+`id`, `champ_id`, `pic`, `if_show`, `if_hero`, `sex`, `intro`, `extra_intro`, `aptitude`, `role`, `star`, `nation`, and `name`.
+
+**CONFIRMED:** Observed raw enum values in this file:
+
+- `role`: 1, 2, 3.
+- `star`: 1 through 7.
+- `aptitude`: 3 through 9.
+- `sex`: 1, 2.
+- `if_hero`: 0, 1.
+- `if_show`: 0, 1.
+
+**CONFIRMED:** The file contains 242 distinct champion IDs with at least one `if_hero = "1"` record and 12 distinct IDs with `if_hero = "0"`. It contains 142 distinct IDs with at least one `if_show = "1"` record and 113 with `if_show = "0"`. These are overlapping per-ID sets, not mutually exclusive counts; one champion can have multiple star/record rows with differing field values.
+
+**CONFIRMED:** Example: `champ_id = "1"` (pic `zhenji`) has seven records, stars 1–7, with record IDs 11–17. This demonstrates that `champ_id` identifies the champion family while `id` distinguishes individual table rows/variants. Do not assume `id` is interchangeable with `champ_id`.
+
+**OPEN:** Semantic labels for `role`, `aptitude`, `nation`, `sex`, `if_hero`, and recruitment `version` are not yet established. Preserve raw values until matching enum definitions or consuming code are inspected. The `intro`, `extra_intro`, and `name` fields are localization keys (e.g. `fromserver_hero_40004`), not localized display strings.
+
+### 18.3 Evolution mapping and ID normalization
+
+**CONFIRMED:** `ConfigData_hero_evolution.lua` contains 70 directed `champ_id -> new_id` mappings. Several IDs form multi-stage chains, for example:
+
+- `2 -> 502 -> 802`
+- `38 -> 538 -> 838`
+- `37 -> 537 -> 837 -> 81`
+- `66 -> 866 -> 83`
+- `44 -> 844 -> 84`
+
+**CONFIRMED:** `HeroConfig.CheckChampId(champId)` scans the evolution table for a row whose `new_id` equals the supplied ID. When found, it replaces the ID with that row's `champ_id` and recursively repeats until no prior evolution mapping is found. Thus this function normalizes an evolved ID back through its evolution ancestry to the earliest/base ID for presentation lookup.
+
+**Implementation consequence:** Keep the actual owned/current champion ID separate from the normalized presentation/base ID. Do not overwrite the player's evolved ID merely because the client uses the base ID to retrieve portrait, sprite, offsets, scale, flip, particle, or voice metadata.
+
+### 18.4 HeroConfig presentation API
+
+**CONFIRMED:** `HeroConfig.TARGET` defines nine presentation contexts:
+
+| Key | Value | Source comment |
+|---|---:|---|
+| DEFAULT | 1 | Default/story/battle |
+| HEROFATE | 2 | Fate |
+| Recharge | 3 | Recharge |
+| Creature | 4 | Animated image |
+| Card | 5 | Growth card |
+| CircleCard | 6 | Circular portrait |
+| God | 7 | Gold-hero pavilion |
+| FinalGod | 8 | Divine-hero hall |
+| BattleResult | 9 | Battle result |
+
+**CONFIRMED:** `heroData` contains 130 presentation entries. Records include `champId`, `hero_name`, `pic`, per-target `x`, `y`, `scale`, and `flipX` arrays, plus `particle`, `randsound`, and `pittura`. Some entries include alternate `_hw` or `_jp` position/scale arrays for product-line presentation variants.
+
+**CONFIRMED:** Lookup methods include `IsHeroDataExist`, `GetName`, `GetPos`, `GetPic`, `GetScale`, `GetFlipX`, `GetParticle`, `GetHeroRandSound`, `GetHeroPittura`, `GetHeroDataByID`, `GetAllHeroId`, and `CheckChampId`. Most ID-based presentation lookups normalize through `CheckChampId` first.
+
+**Important boundary:** `HeroConfig.lua` is a presentation/asset-layout configuration, not the authoritative source for combat attributes or skill formulas. The `ConfigData_hero` table is a separate data layer. Do not derive battle stats from sprite offsets, scale, or presentation metadata.
+
+### 18.5 Recruitment table
+
+**CONFIRMED:** `ConfigData_hero_recruitment.lua` contains 140 records with 140 distinct `champ_id` values. Observed raw `version` values and record counts are: 3 (46), 4 (31), 13 (24), and 14 (39).
+
+**OPEN:** The meanings of recruitment `version` values and the exact relationship between recruitment record `id`, hero-table `id`, and `champ_id` require inspection of the recruitment UI/logic and enum/config consumers.
+
+### 18.6 Next hero-data analysis
+
+1. Find consumers of `ConfigData.GetData("hero")`, especially code that selects records by `champ_id`, `id`, `star`, `role`, and `aptitude`.
+2. Find enum/localization definitions for the raw hero fields before assigning Vietnamese labels.
+3. Trace recruitment UI/logic to explain `version` and record selection.
+4. Trace evolution UI/logic to establish resource costs, requirements, and progression constraints; the mapping table alone only proves ID relationships.
+5. Locate the other CN tables for hero attributes, skills, growth, breakthrough, awakening, equipment/treasure interactions, and formation bonuses. Keep combat formulas separate from presentation metadata.
